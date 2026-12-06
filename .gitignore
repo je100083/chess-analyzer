@@ -1,0 +1,12 @@
+# Python 虛擬環境與快取
+.venv/
+__pycache__/
+*.pyc
+
+# 個人的分析紀錄
+cache/
+
+# 開局資料庫的解析快取（會自動重建）
+openings/.cache.json
+
+*.tmp

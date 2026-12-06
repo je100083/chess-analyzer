@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>棋譜分析</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>棋譜分析</h1>
+  <span id="engineInfo" class="muted">連線引擎中…</span>
+</header>
+
+<main>
+  <section id="inputPanel" class="card">
+    <textarea id="pgn" spellcheck="false" placeholder="在這裡貼上 PGN 棋譜，或把 .pgn 檔拖進來…&#10;&#10;例如：1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"></textarea>
+    <div class="row">
+      <label class="btn">開啟 PGN 檔<input type="file" id="file" accept=".pgn,.txt" hidden></label>
+      <select id="gameSelect" hidden></select>
+      <label class="depth">深度
+        <input type="number" id="depth" value="18" min="6" max="30">
+      </label>
+      <span class="spacer"></span>
+      <button id="freeBtn" class="btn" title="不載入棋譜，從初始局面自由走棋並持續分析">自由擺棋</button>
+      <button id="stopBtn" class="btn" hidden>停止</button>
+      <button id="reanalyzeBtn" class="btn" hidden title="忽略儲存的結果，用目前設定的深度重新分析">重新分析</button>
+      <button id="analyzeBtn" class="btn primary">開始分析</button>
+    </div>
+    <details id="historyBox">
+      <summary>分析紀錄<span id="historyCount" class="muted"></span></summary>
+      <div id="historyList"></div>
+    </details>
+    <div id="progress" hidden>
+      <div class="bar"><div id="progressBar"></div></div>
+      <span id="progressText" class="muted"></span>
+    </div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="analysis" hidden>
+    <div class="board-col">
+      <div id="playerTop" class="player"></div>
+      <div class="board-wrap">
+        <div id="evalbar"><div id="evalfill"></div><span id="evaltext"></span></div>
+        <div id="board">
+          <div id="squares"></div>
+          <svg id="arrows" viewBox="0 0 8 8"></svg>
+        </div>
+      </div>
+      <div id="playerBottom" class="player"></div>
+      <div class="controls">
+        <button class="btn" data-nav="first" title="開頭 (Home)">⏮</button>
+        <button class="btn" data-nav="prev" title="上一步 (←)">◀</button>
+        <button class="btn" data-nav="next" title="下一步 (→)">▶</button>
+        <button class="btn" data-nav="last" title="最後 (End)">⏭</button>
+        <button class="btn" id="flipBtn" title="翻轉棋盤 (F)">⇅ 翻轉</button>
+      </div>
+      <div class="appearance">
+        <label>棋盤 <select id="boardTheme"></select></label>
+        <label>棋子 <select id="pieceSet"></select></label>
+        <label>音效 <select id="soundSet"></select></label>
+        <input type="range" id="volume" min="0" max="100" step="5" title="音量">
+      </div>
+      <div class="hint muted">可直接拖曳或點擊棋子走棋，看其他變化 · ← → 瀏覽 · F 翻轉 · L 持續分析 · Esc 回到對局</div>
+    </div>
+
+    <div class="side-col">
+      <div id="summary" class="card"></div>
+      <div id="posInfo" class="card"></div>
+      <div id="varPanel" class="card" hidden></div>
+      <div id="livePanel" class="card">
+        <div class="live-head">
+          <button id="liveBtn" class="btn">∞ 持續分析</button>
+          <label class="muted">線數
+            <select id="liveLines"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+          </label>
+          <span id="liveStatus" class="muted"></span>
+        </div>
+        <div id="liveLinesBox"></div>
+      </div>
+      <div id="chartCard" class="card chart-card">
+        <svg id="chart" viewBox="0 0 600 120"></svg>
+      </div>
+      <div id="moveList" class="card"></div>
+    </div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
