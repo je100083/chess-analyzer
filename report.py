@@ -9,6 +9,8 @@ from collections import defaultdict
 import chess
 import chess.pgn
 
+from opening_report import OPENING_PLIES, MoveHabits, build_opening_report
+
 BAD = ("mistake", "blunder", "miss")
 PHASE_NAMES = {"opening": "開局", "middlegame": "中局", "endgame": "殘局"}
 TC_NAMES = {"bullet": "子彈棋", "blitz": "閃電棋", "rapid": "快棋", "daily": "每日棋", "unknown": "其他"}
@@ -52,7 +54,7 @@ def phase_of(board, ply):
                  for c in (chess.WHITE, chess.BLACK))
     if pieces <= 6:
         return "endgame"
-    if ply < 20:
+    if ply < OPENING_PLIES:
         return "opening"
     return "middlegame"
 
@@ -143,16 +145,17 @@ def game_stats(rec, user):
     pov = (lambda w: w) if color == chess.WHITE else (lambda w: 100 - w)
     board = game.board()
     moves = []
+    opening_moves = []
+    habits = MoveHabits(color)
     for j, node in enumerate(game.mainline(), start=1):
         if j >= len(positions):
             break
         before = board.copy(stack=False)
         mover = board.turn
         board.push(node.move)
-        if mover != color:
-            continue
         judge = positions[j].get("judge")
-        if not judge:
+        if mover != color or not judge:
+            habits.update(before, node.move)
             continue
         clock = node.clock() if base else None
         low_time = clock is not None and (clock < 30 or clock < base * 0.1)
@@ -170,9 +173,20 @@ def game_stats(rec, user):
         if m["cls"] in BAD:
             m["type"] = error_type(m["cls"], before, board, positions[j - 1], positions[j], color)
         moves.append(m)
+        if j <= OPENING_PLIES:
+            etype = m.get("type") or error_type(m["cls"], before, board, positions[j - 1], positions[j], color)
+            opening_moves.append({
+                "ply": j, "moveNo": before.fullmove_number, "fen": before.fen(), "epd": before.epd(),
+                "uci": node.move.uci(), "san": m["san"], "cls": m["cls"], "acc": m["acc"], "loss": m["loss"],
+                "best": positions[j - 1].get("best"), "bestUci": positions[j - 1].get("bestUci"),
+                "depth": positions[j - 1].get("depth"), "motif": habits.motif(before, node.move, etype),
+            })
+        habits.update(before, node.move)
 
     user_wps = [pov(p["wp"]) for p in positions]
-    wp20 = user_wps[20] if len(user_wps) > 20 else None
+    # 走完開局時的勝率；提早結束的棋取最後一個局面（常常就是開局崩掉），不到 5 回合的不算
+    exit_i = min(OPENING_PLIES, len(user_wps) - 1)
+    exit_wp = round(user_wps[exit_i], 1) if exit_i >= 10 else None
     return {
         "key": rec["key"],
         "color": "white" if color == chess.WHITE else "black",
@@ -181,10 +195,12 @@ def game_stats(rec, user):
         "time": h.get("UTCTime", ""),
         "timeClass": tclass,
         "result": result,
-        "opening": rec.get("opening") or "",
+        "opening": positions[min(OPENING_PLIES, len(positions) - 1)].get("opening") or "",
+        "plies": len(positions) - 1,
+        "openingMoves": opening_moves,
         "moves": moves,
         "acc": sum(m["acc"] for m in moves) / len(moves) if moves else None,
-        "wp20": wp20,
+        "exitWp": exit_wp,
         "wasWinning": sustained(user_wps, lambda w: w >= 80),
         "wasLosing": sustained(user_wps, lambda w: w <= 20),
     }
@@ -209,7 +225,6 @@ def _game_group(games):
     n = len(games)
     score = sum(1 if g["result"] == "win" else 0.5 if g["result"] == "draw" else 0 for g in games)
     accs = [g["acc"] for g in games if g["acc"] is not None]
-    wp20 = [g["wp20"] for g in games if g["wp20"] is not None]
     return {
         "games": n,
         "wins": sum(1 for g in games if g["result"] == "win"),
@@ -217,28 +232,41 @@ def _game_group(games):
         "losses": sum(1 for g in games if g["result"] == "loss"),
         "score": _pct(score, n),
         "acc": round(sum(accs) / len(accs), 1) if accs else None,
-        "wp20": round(sum(wp20) / len(wp20), 1) if wp20 else None,
     }
 
 
-def opening_family(name):
-    if not name:
-        return "未知開局"
-    name = name.split(" ", 1)[1] if name[:1].isalpha() and name[1:3].isdigit() else name  # 去掉 ECO 代碼
-    return name.split(":")[0].strip()
+_stats_cache = {}  # 同一份紀錄不必每次重算（報告在批次分析時會一直更新）
 
 
-def build_report(records, user, tc="all", limit=None):
-    games = []
-    for rec in records:
-        g = game_stats(rec, user)
+def cached_stats(rec, user):
+    k = (rec["key"], rec["saved"], rec["depth"], len(rec["positions"]), user.lower())
+    if k not in _stats_cache:
+        if len(_stats_cache) > 2000:
+            _stats_cache.clear()
+        _stats_cache[k] = game_stats(rec, user)
+    return _stats_cache[k]
+
+
+def build_report(full_records, opening_records, user, tc="all", limit=None):
+    """full_records 是整盤分析，opening_records 只分析了開局。
+    開局報告兩種都用（同一盤取較深的）；其他統計只用整盤分析。"""
+    full = {r["key"]: r for r in full_records}
+    deepest = {r["key"]: r for r in opening_records}
+    for key, r in full.items():
+        if key not in deepest or r["depth"] >= deepest[key]["depth"]:
+            deepest[key] = r
+    picked = []
+    for key, r in deepest.items():
+        g = cached_stats(r, user)
         if g and g["moves"] and (tc == "all" or g["timeClass"] == tc):
-            games.append(g)
-    games.sort(key=lambda g: (g["date"], g["time"]), reverse=True)
+            picked.append(g)
+    picked.sort(key=lambda g: (g["date"], g["time"]), reverse=True)
     if limit:
-        games = games[:limit]
+        picked = picked[:limit]
+    opening = build_opening_report(picked)
+    games = [cached_stats(full[g["key"]], user) for g in picked if g["key"] in full]
     if not games:
-        return {"user": user, "games": 0}
+        return {"user": user, "games": 0, "opening": opening}
 
     all_moves = [m for g in games for m in g["moves"]]
     n = len(games)
@@ -267,16 +295,6 @@ def build_report(records, user, tc="all", limit=None):
         types[m["type"]] += 1
     error_types = sorted(({"type": t, "name": TYPE_NAMES[t], "count": c, "share": _pct(c, len(bad_moves))}
                           for t, c in types.items()), key=lambda x: -x["count"])
-
-    groups = defaultdict(list)
-    for g in games:
-        groups[(g["color"], opening_family(g["opening"]))].append(g)
-    openings = []
-    for (color, fam), gs in groups.items():
-        row = _game_group(gs)
-        row.update({"color": color, "name": fam})
-        openings.append(row)
-    openings.sort(key=lambda r: (-r["games"], r["score"] or 0))
 
     winning = [g for g in games if g["wasWinning"]]
     losing = [g for g in games if g["wasLosing"]]
@@ -307,16 +325,16 @@ def build_report(records, user, tc="all", limit=None):
         "byTimeClass": by_tc,
         "timePressure": time_pressure,
         "errorTypes": error_types,
-        "openings": openings[:12],
+        "opening": opening,
         "conversion": conversion,
         "worst": worst[:12],
-        "insights": insights(overall, by_phase, by_color, time_pressure, error_types, openings, conversion, n),
+        "insights": insights(overall, by_phase, by_color, time_pressure, error_types, conversion, n),
         "recentGames": [{k: g[k] for k in ("key", "color", "opponent", "date", "timeClass", "result", "opening")}
                         | {"acc": round(g["acc"], 1) if g["acc"] is not None else None} for g in games[:50]],
     }
 
 
-def insights(overall, by_phase, by_color, tp, error_types, openings, conv, n):
+def insights(overall, by_phase, by_color, tp, error_types, conv, n):
     """依統計結果挑出最需要改進的地方（規則式），依嚴重程度排序。"""
     out = []
 
@@ -375,15 +393,6 @@ def insights(overall, by_phase, by_color, tp, error_types, openings, conv, n):
                 f"{name[weak]}準確度 {by_color[weak]['acc']}%、得分率 {by_color[weak]['score']}%；"
                 f"{name[strong]}則是 {by_color[strong]['acc']}%、{by_color[strong]['score']}%。",
                 f"檢查{name[weak]}時用的開局，考慮換一套更熟悉、局面更穩的體系。")
-
-    bad_open = [o for o in openings if o["games"] >= 3 and ((o["score"] or 0) <= 35 or (o["wp20"] or 50) <= 40)]
-    if bad_open:
-        o = min(bad_open, key=lambda o: (o["score"] or 0))
-        color = "執白" if o["color"] == "white" else "執黑"
-        add(3, f"開局弱項：{color}下 {o['name']}",
-            f"這個開局下了 {o['games']} 盤，得分率 {o['score']}%"
-            + (f"，第 10 回合時你的平均勝率只有 {o['wp20']}%" if o["wp20"] is not None else "") + "。",
-            "把這個開局的主線與常見計畫複習一遍，或換成另一個你較熟悉的開局。")
 
     bpg = overall["blunderPerGame"]
     if bpg >= 0.8:

@@ -33,10 +33,16 @@
         </label>
         <label>最近
           <select id="ccCount">
-            <option>10</option><option selected>20</option><option>50</option><option>100</option>
+            <option>10</option><option selected>20</option><option>50</option><option>100</option><option>200</option>
           </select> 盤
         </label>
-        <label class="depth" title="批次分析用的深度；越深越準但越慢">深度 <input type="number" id="ccDepth" value="12" min="6" max="30"></label>
+        <label title="只看開局比較快，也能算得比較深">範圍
+          <select id="ccScope">
+            <option value="opening" selected>只分析開局（前 12 回合）</option>
+            <option value="full">整盤</option>
+          </select>
+        </label>
+        <label class="depth" title="批次分析用的深度；越深越準但越慢">深度 <input type="number" id="ccDepth" value="14" min="6" max="30"></label>
         <span class="spacer"></span>
         <button id="ccReportBtn" class="btn" title="只用已經分析過的對局產生報告">只看報告</button>
         <button id="ccStopBtn" class="btn" hidden>停止</button>

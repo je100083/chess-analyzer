@@ -21,6 +21,8 @@ import chess.engine
 import chess.pgn
 from flask import Flask, Response, jsonify, request
 
+from report import OPENING_PLIES, build_report
+
 BASE = Path(__file__).resolve().parent
 ENGINE_PATH = os.environ.get(
     "STOCKFISH_PATH",
@@ -304,7 +306,9 @@ def ndjson(obj):
 
 # ---------- 分析紀錄（存在 cache/ 資料夾，每盤棋一個 JSON） ----------
 
-CACHE_DIR = BASE / "cache"
+CACHE_DIR = Path(os.environ.get("ANALYZER_CACHE", BASE / "cache"))
+OPENING_DIR = CACHE_DIR / "openings"  # 只分析了開局的對局
+CHECK_DIR = CACHE_DIR / "checks"      # 常犯失誤的深度複查結果
 ANALYSIS_VERSION = 3  # 判定規則改變時加一，舊紀錄就會自動重新分析
 
 
@@ -314,18 +318,25 @@ def game_key(game):
     return hashlib.sha1(text.encode()).hexdigest()[:20]
 
 
-def load_record(key):
+def load_record(key, folder=None):
     if not all(c in "0123456789abcdef" for c in key):
         return None
     try:
-        data = json.loads((CACHE_DIR / f"{key}.json").read_text(encoding="utf-8"))
+        data = json.loads(((folder or CACHE_DIR) / f"{key}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return data if data.get("version") == ANALYSIS_VERSION else None
 
 
-def save_record(key, game, depth, positions):
-    CACHE_DIR.mkdir(exist_ok=True)
+def best_opening_depth(key):
+    """這盤棋的開局部分分析到多深（整盤分析或只分析開局，取較深的）；沒有就回傳 None。"""
+    depths = [r["depth"] for r in (load_record(key), load_record(key, OPENING_DIR)) if r]
+    return max(depths) if depths else None
+
+
+def save_record(key, game, depth, positions, folder=None):
+    folder = folder or CACHE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
     h = game.headers
     opening = next((p.get("opening") for p in reversed(positions) if p.get("opening")), None)
     record = {
@@ -343,15 +354,30 @@ def save_record(key, game, depth, positions):
         "pgn": str(game),
         "positions": positions,
     }
-    tmp = CACHE_DIR / f"{key}.tmp"
+    tmp = folder / f"{key}.tmp"
     tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(CACHE_DIR / f"{key}.json")
+    tmp.replace(folder / f"{key}.json")
 
 
-def iter_analysis(game, depth):
+_opening_evals = {}  # (局面, 深度) → 引擎結果；同樣的開局局面在很多盤都會出現，不必重算
+
+
+def analyse_opening(board, depth):
+    k = (board.epd(), depth)
+    if k not in _opening_evals:
+        if len(_opening_evals) > 20000:
+            _opening_evals.clear()
+        _opening_evals[k] = analyse(board, depth)
+    return _opening_evals[k]
+
+
+def iter_analysis(game, depth, opening_only=False):
     """逐一分析對局的每個局面，yield 每個局面的結果；全部跑完才存檔。
-    中途停止（generator 被關閉）就不存。"""
+    中途停止（generator 被關閉）就不存。opening_only 只分析前 OPENING_PLIES 個半步。"""
     moves = list(game.mainline_moves())
+    partial = opening_only and len(moves) > OPENING_PLIES
+    if partial:
+        moves = moves[:OPENING_PLIES]
     board = game.board()
     positions = []
     wps = []            # 每個局面的白方勝率
@@ -372,7 +398,12 @@ def iter_analysis(game, depth):
             in_book = in_book and epd in BOOK_EPDS
             is_book = in_book
             opening = BOOK_NAMES.get(epd, opening)
-        multi = [] if board.is_game_over() else analyse(board, depth)
+        if board.is_game_over():
+            multi = []
+        elif opening_only:
+            multi = analyse_opening(board, depth)
+        else:
+            multi = analyse(board, depth)
         info = multi[0] if multi else None
         score, wp = score_of(board, info)
         second_wp = score_of(board, multi[1])[1] if len(multi) > 1 else None
@@ -403,7 +434,7 @@ def iter_analysis(game, depth):
         }
         positions.append(msg)
         yield msg
-    save_record(game_key(game), game, depth, positions)
+    save_record(game_key(game), game, depth, positions, OPENING_DIR if partial else None)
 
 
 # ---------- Chess.com 抓棋譜 ----------
@@ -485,6 +516,7 @@ def api_chesscom_games():
             "opening": (g.get("eco") or "").rsplit("/", 1)[-1].replace("-", " "),
             "plies": sum(1 for _ in game.mainline_moves()),
             "cached": rec["depth"] if rec else None,
+            "cachedOpening": best_opening_depth(key),
             "pgn": g["pgn"],
         })
     return jsonify({"user": user, "games": out})
@@ -497,7 +529,7 @@ _batch = {"running": False, "stop": False, "total": 0, "done": 0, "analyzed": 0,
 _batch_lock = threading.Lock()
 
 
-def batch_worker(pgns, depth):
+def batch_worker(pgns, depth, opening_only):
     try:
         for pgn in pgns:
             if _batch["stop"]:
@@ -506,16 +538,19 @@ def batch_worker(pgns, depth):
             if game is None or not any(True for _ in game.mainline_moves()):
                 _batch["done"] += 1
                 continue
-            rec = load_record(game_key(game))
-            if rec and rec["depth"] >= depth:  # 分析過了
+            key = game_key(game)
+            rec = load_record(key)
+            have = best_opening_depth(key) if opening_only else (rec["depth"] if rec else None)
+            if have and have >= depth:  # 分析過了
                 _batch["done"] += 1
                 continue
             h = game.headers
             _batch["current"] = f'{h.get("White", "?")} vs {h.get("Black", "?")}'
-            _batch["plies"] = sum(1 for _ in game.mainline_moves())
+            plies = sum(1 for _ in game.mainline_moves())
+            _batch["plies"] = min(plies, OPENING_PLIES) if opening_only else plies
             _batch["ply"] = 0
             try:
-                gen = iter_analysis(game, depth)
+                gen = iter_analysis(game, depth, opening_only)
                 for msg in gen:
                     _batch["ply"] = msg["i"]
                     if _batch["stop"]:
@@ -535,13 +570,14 @@ def api_batch_start():
     data = request.get_json(force=True, silent=True) or {}
     pgns = [p for p in data.get("pgns", []) if isinstance(p, str)]
     depth = max(6, min(30, int(data.get("depth", 12) or 12)))
+    opening_only = data.get("scope") == "opening"
     with _batch_lock:
         if _batch["running"]:
             return jsonify({"error": "已經有批次分析在進行中"}), 409
         _batch.update({"running": True, "stop": False, "total": len(pgns), "done": 0, "analyzed": 0,
                        "current": None, "ply": 0, "plies": 0, "errors": [], "user": data.get("user"),
-                       "depth": depth})
-        threading.Thread(target=batch_worker, args=(pgns, depth), daemon=True).start()
+                       "depth": depth, "scope": "opening" if opening_only else "full"})
+        threading.Thread(target=batch_worker, args=(pgns, depth, opening_only), daemon=True).start()
     return jsonify(_batch)
 
 
@@ -559,18 +595,62 @@ def api_batch_stop():
 @app.get("/api/report")
 def api_report():
     """某位玩家在所有已分析對局中的弱點統計。"""
-    from report import build_report
     user = request.args.get("user", "").strip()
     if not user:
         return jsonify({"error": "請輸入帳號"}), 400
     tc = request.args.get("tc", "all")
     limit = int(request.args.get("limit", 0) or 0) or None
-    records = []
-    for f in CACHE_DIR.glob("*.json") if CACHE_DIR.exists() else []:
-        rec = load_record(f.stem)
-        if rec and user.lower() in (str(rec.get("white", "")).lower(), str(rec.get("black", "")).lower()):
-            records.append(rec)
-    return jsonify(build_report(records, user, tc, limit))
+
+    def records_in(folder):
+        recs = (load_record(f.stem, folder) for f in (folder.glob("*.json") if folder.exists() else []))
+        return [r for r in recs if r and user.lower() in
+                (str(r.get("white", "")).lower(), str(r.get("black", "")).lower())]
+
+    return jsonify(build_report(records_in(CACHE_DIR), records_in(OPENING_DIR), user, tc, limit))
+
+
+CHECK_DEPTH = 18
+
+
+@app.post("/api/opening/verify")
+def api_opening_verify():
+    """用較深的深度複查某個局面的著法，避免把淺層分析的誤差當成失誤。"""
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        board = chess.Board(data.get("fen", ""))
+        moves = [chess.Move.from_uci(u) for u in data.get("moves", [])[:5]]
+    except (ValueError, TypeError, AttributeError):
+        return jsonify({"error": "局面或著法格式錯誤"}), 400
+    if not moves or any(m not in board.legal_moves for m in moves):
+        return jsonify({"error": "著法不合法"}), 400
+    text = f"{CHECK_DEPTH}|{board.epd()}|" + " ".join(sorted(m.uci() for m in moves))
+    path = CHECK_DIR / (hashlib.sha1(text.encode()).hexdigest()[:20] + ".json")
+    try:
+        return jsonify(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+
+    def pov(wp):
+        return wp if board.turn == chess.WHITE else 100 - wp
+
+    info = analyse(board, CHECK_DEPTH, multipv=1)[0]
+    best_wp = pov(score_of(board, info)[1])
+    pv = info.get("pv", [])
+    result = {"depth": CHECK_DEPTH, "bestUci": pv[0].uci() if pv else None, "line": pv_to_san(board, pv, 6),
+              "bestWp": round(best_wp, 1), "moves": {}}
+    for m in moves:
+        after = board.copy(stack=False)
+        after.push(m)
+        reply = None if after.is_game_over() else analyse(after, CHECK_DEPTH, multipv=1)[0]
+        wp = pov(score_of(after, reply)[1])
+        result["moves"][m.uci()] = {
+            "loss": 0.0 if m.uci() == result["bestUci"] else round(max(0.0, best_wp - wp), 1),
+            "wp": round(wp, 1),
+            "line": pv_to_san(after, reply.get("pv", []) if reply else [], 5),  # 對方會怎麼懲罰
+        }
+    CHECK_DIR.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    return jsonify(result)
 
 
 # ---------- 路由 ----------
@@ -624,7 +704,7 @@ def api_history():
 
 @app.get("/api/history/<key>")
 def api_history_get(key):
-    rec = load_record(key)
+    rec = load_record(key) or load_record(key, OPENING_DIR)
     if not rec:
         return jsonify({"error": "找不到這筆紀錄"}), 404
     return jsonify({"pgn": rec["pgn"], "depth": rec["depth"]})

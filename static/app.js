@@ -204,18 +204,18 @@ function renderBoard() {
   renderArrows();
 }
 
-function sqCenter(sq) {
+function sqCenter(sq, flipped = state.flipped) {
   const file = sq.charCodeAt(0) - 97;
   const rank = +sq[1];
-  const x = state.flipped ? 7 - file : file;
-  const y = state.flipped ? rank - 1 : 8 - rank;
+  const x = flipped ? 7 - file : file;
+  const y = flipped ? rank - 1 : 8 - rank;
   return [x + 0.5, y + 0.5];
 }
 
-function arrowSvg(uci, color, opacity) {
+function arrowSvg(uci, color, opacity, flipped) {
   if (!uci || uci.length < 4) return '';
-  const [x1, y1] = sqCenter(uci.slice(0, 2));
-  const [x2, y2] = sqCenter(uci.slice(2, 4));
+  const [x1, y1] = sqCenter(uci.slice(0, 2), flipped);
+  const [x2, y2] = sqCenter(uci.slice(2, 4), flipped);
   const dx = x2 - x1, dy = y2 - y1;
   const len = Math.hypot(dx, dy);
   const ux = dx / len, uy = dy / len;
