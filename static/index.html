@@ -14,6 +14,47 @@
 
 <main>
   <section id="inputPanel" class="card">
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="pgn" role="tab">PGN 棋譜</button>
+      <button class="tab" data-tab="cc" role="tab">Chess.com 帳號</button>
+    </div>
+
+    <div id="tabCc" class="tab-body" hidden>
+      <div class="row cc-row">
+        <label>帳號 <input type="text" id="ccUser" placeholder="你的 Chess.com 帳號" spellcheck="false" autocomplete="off"></label>
+        <label>時間制
+          <select id="ccTc">
+            <option value="all">全部</option>
+            <option value="bullet">子彈棋</option>
+            <option value="blitz">閃電棋</option>
+            <option value="rapid">快棋</option>
+            <option value="daily">每日棋</option>
+          </select>
+        </label>
+        <label>最近
+          <select id="ccCount">
+            <option>10</option><option selected>20</option><option>50</option><option>100</option>
+          </select> 盤
+        </label>
+        <label class="depth" title="批次分析用的深度；越深越準但越慢">深度 <input type="number" id="ccDepth" value="12" min="6" max="30"></label>
+        <span class="spacer"></span>
+        <button id="ccReportBtn" class="btn" title="只用已經分析過的對局產生報告">只看報告</button>
+        <button id="ccStopBtn" class="btn" hidden>停止</button>
+        <button id="ccFetchBtn" class="btn primary">抓棋譜並分析</button>
+      </div>
+      <div id="ccProgress" hidden>
+        <div class="bar"><div id="ccProgressBar"></div></div>
+        <span id="ccProgressText" class="muted"></span>
+      </div>
+      <div id="ccError" class="error" hidden></div>
+      <details id="ccListBox" hidden>
+        <summary>抓到的對局<span id="ccListCount" class="muted"></span></summary>
+        <div id="ccList"></div>
+      </details>
+      <div class="muted cc-note">棋譜透過 Chess.com 公開 API 抓取，不需要登入；分析在背景進行，關掉網頁也會繼續。分析過的對局會跳過。</div>
+    </div>
+
+    <div id="tabPgn" class="tab-body">
     <textarea id="pgn" spellcheck="false" placeholder="在這裡貼上 PGN 棋譜，或把 .pgn 檔拖進來…&#10;&#10;例如：1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"></textarea>
     <div class="row">
       <label class="btn">開啟 PGN 檔<input type="file" id="file" accept=".pgn,.txt" hidden></label>
@@ -36,7 +77,10 @@
       <span id="progressText" class="muted"></span>
     </div>
     <div id="error" class="error" hidden></div>
+    </div>
   </section>
+
+  <section id="reportPanel" hidden></section>
 
   <section id="analysis" hidden>
     <div class="board-col">
@@ -88,5 +132,6 @@
 </main>
 
 <script src="app.js"></script>
+<script src="chesscom.js"></script>
 </body>
 </html>

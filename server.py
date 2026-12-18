@@ -348,6 +348,231 @@ def save_record(key, game, depth, positions):
     tmp.replace(CACHE_DIR / f"{key}.json")
 
 
+def iter_analysis(game, depth):
+    """逐一分析對局的每個局面，yield 每個局面的結果；全部跑完才存檔。
+    中途停止（generator 被關閉）就不存。"""
+    moves = list(game.mainline_moves())
+    board = game.board()
+    positions = []
+    wps = []            # 每個局面的白方勝率
+    classes = [None]    # 每步的判定（index = 步數）
+    captures = [False]  # 每步是否為吃子
+    prev = None
+    in_book = True
+    opening = BOOK_NAMES.get(board.epd())
+    for i in range(len(moves) + 1):
+        before = None
+        is_book = False
+        if i > 0:
+            before = board.copy(stack=False)
+            captures.append(before.is_capture(moves[i - 1]))
+            board.push(moves[i - 1])
+            epd = board.epd()
+            # 書本著法：從開局一路都在開局資料庫裡
+            in_book = in_book and epd in BOOK_EPDS
+            is_book = in_book
+            opening = BOOK_NAMES.get(epd, opening)
+        multi = [] if board.is_game_over() else analyse(board, depth)
+        info = multi[0] if multi else None
+        score, wp = score_of(board, info)
+        second_wp = score_of(board, multi[1])[1] if len(multi) > 1 else None
+        pv = info.get("pv", []) if info else []
+        pv_san = pv_to_san(board, pv)
+        msg = {
+            "type": "pos",
+            "i": i,
+            "score": score,
+            "wp": round(wp, 2),
+            "bestUci": pv[0].uci() if pv else None,
+            "best": pv_san[0] if pv_san else None,
+            "pv": pv_san,
+            "depth": info.get("depth") if info else None,
+            "opening": opening,
+        }
+        wps.append(wp)
+        if i > 0 and prev is not None:
+            msg["judge"] = judge_move(i, before, moves[i - 1], moves[i - 2] if i >= 2 else None, prev, wp,
+                                      wps, classes, captures, book=is_book)
+            classes.append(msg["judge"]["cls"])
+        prev = {
+            "wp": wp,
+            "second_wp": second_wp,
+            "best_uci": msg["bestUci"],
+            "best_san": msg["best"],
+            "legal": board.legal_moves.count(),
+        }
+        positions.append(msg)
+        yield msg
+    save_record(game_key(game), game, depth, positions)
+
+
+# ---------- Chess.com 抓棋譜 ----------
+
+CHESSCOM_UA = "chess-analyzer/1.0 (local personal analysis tool)"
+
+
+def chesscom_get(url):
+    import urllib.request
+    import urllib.error
+    req = urllib.request.Request(url, headers={"User-Agent": CHESSCOM_UA, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise LookupError("找不到這個 Chess.com 帳號") from e
+        raise RuntimeError(f"Chess.com 回應錯誤（HTTP {e.code}），請稍後再試") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"連不上 Chess.com：{e.reason}") from e
+
+
+def user_result(code):
+    """Chess.com 的結果代碼 → win / draw / loss"""
+    if code == "win":
+        return "win"
+    if code in ("agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"):
+        return "draw"
+    return "loss"
+
+
+@app.get("/api/chesscom/games")
+def api_chesscom_games():
+    """抓某帳號最近 N 盤標準西洋棋對局（可篩選時間制）。"""
+    user = request.args.get("user", "").strip().lower()
+    if not user or not all(c.isalnum() or c in "-_" for c in user):
+        return jsonify({"error": "請輸入正確的 Chess.com 帳號"}), 400
+    count = max(1, min(200, int(request.args.get("count", 20) or 20)))
+    tc = request.args.get("tc", "all")
+    try:
+        archives = chesscom_get(f"https://api.chess.com/pub/player/{user}/games/archives").get("archives", [])
+        picked = []
+        for url in reversed(archives):  # 從最新的月份往回找
+            month = chesscom_get(url).get("games", [])
+            for g in reversed(month):
+                if g.get("rules") != "chess" or not g.get("pgn"):
+                    continue
+                if tc != "all" and g.get("time_class") != tc:
+                    continue
+                picked.append(g)
+                if len(picked) >= count:
+                    break
+            if len(picked) >= count:
+                break
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 502
+
+    out = []
+    for g in picked:
+        game = chess.pgn.read_game(io.StringIO(g["pgn"]))
+        if game is None:
+            continue
+        mine = "white" if g["white"]["username"].lower() == user else "black"
+        opp = g["black" if mine == "white" else "white"]
+        key = game_key(game)
+        rec = load_record(key)
+        out.append({
+            "key": key,
+            "url": g.get("url"),
+            "end": g.get("end_time"),
+            "timeClass": g.get("time_class"),
+            "color": mine,
+            "result": user_result(g[mine]["result"]),
+            "myRating": g[mine].get("rating"),
+            "opponent": opp["username"],
+            "oppRating": opp.get("rating"),
+            "opening": (g.get("eco") or "").rsplit("/", 1)[-1].replace("-", " "),
+            "plies": sum(1 for _ in game.mainline_moves()),
+            "cached": rec["depth"] if rec else None,
+            "pgn": g["pgn"],
+        })
+    return jsonify({"user": user, "games": out})
+
+
+# ---------- 背景批次分析 ----------
+
+_batch = {"running": False, "stop": False, "total": 0, "done": 0, "analyzed": 0,
+          "current": None, "ply": 0, "plies": 0, "errors": [], "user": None}
+_batch_lock = threading.Lock()
+
+
+def batch_worker(pgns, depth):
+    try:
+        for pgn in pgns:
+            if _batch["stop"]:
+                break
+            game = chess.pgn.read_game(io.StringIO(pgn))
+            if game is None or not any(True for _ in game.mainline_moves()):
+                _batch["done"] += 1
+                continue
+            rec = load_record(game_key(game))
+            if rec and rec["depth"] >= depth:  # 分析過了
+                _batch["done"] += 1
+                continue
+            h = game.headers
+            _batch["current"] = f'{h.get("White", "?")} vs {h.get("Black", "?")}'
+            _batch["plies"] = sum(1 for _ in game.mainline_moves())
+            _batch["ply"] = 0
+            try:
+                gen = iter_analysis(game, depth)
+                for msg in gen:
+                    _batch["ply"] = msg["i"]
+                    if _batch["stop"]:
+                        gen.close()  # 不存半盤的結果
+                        return
+                _batch["analyzed"] += 1
+            except Exception as e:
+                _batch["errors"].append(f'{_batch["current"]}：{e}')
+            _batch["done"] += 1
+    finally:
+        _batch["running"] = False
+        _batch["current"] = None
+
+
+@app.post("/api/batch")
+def api_batch_start():
+    data = request.get_json(force=True, silent=True) or {}
+    pgns = [p for p in data.get("pgns", []) if isinstance(p, str)]
+    depth = max(6, min(30, int(data.get("depth", 12) or 12)))
+    with _batch_lock:
+        if _batch["running"]:
+            return jsonify({"error": "已經有批次分析在進行中"}), 409
+        _batch.update({"running": True, "stop": False, "total": len(pgns), "done": 0, "analyzed": 0,
+                       "current": None, "ply": 0, "plies": 0, "errors": [], "user": data.get("user"),
+                       "depth": depth})
+        threading.Thread(target=batch_worker, args=(pgns, depth), daemon=True).start()
+    return jsonify(_batch)
+
+
+@app.get("/api/batch")
+def api_batch_status():
+    return jsonify(_batch)
+
+
+@app.post("/api/batch/stop")
+def api_batch_stop():
+    _batch["stop"] = True
+    return jsonify(_batch)
+
+
+@app.get("/api/report")
+def api_report():
+    """某位玩家在所有已分析對局中的弱點統計。"""
+    from report import build_report
+    user = request.args.get("user", "").strip()
+    if not user:
+        return jsonify({"error": "請輸入帳號"}), 400
+    tc = request.args.get("tc", "all")
+    limit = int(request.args.get("limit", 0) or 0) or None
+    records = []
+    for f in CACHE_DIR.glob("*.json") if CACHE_DIR.exists() else []:
+        rec = load_record(f.stem)
+        if rec and user.lower() in (str(rec.get("white", "")).lower(), str(rec.get("black", "")).lower()):
+            records.append(rec)
+    return jsonify(build_report(records, user, tc, limit))
+
+
 # ---------- 路由 ----------
 
 @app.get("/")
@@ -461,59 +686,9 @@ def api_analyze():
                 yield ndjson(p)
             yield ndjson({"type": "done"})
             return
-        positions = []
-        board = start.copy()
-        wps = []        # 每個局面的白方勝率
-        classes = [None]  # 每步的判定（index = 步數）
-        captures = [False]  # 每步是否為吃子
-        prev = None
-        in_book = True
-        opening = BOOK_NAMES.get(board.epd())
         try:
-            for i in range(len(moves) + 1):
-                before = None
-                is_book = False
-                if i > 0:
-                    before = board.copy(stack=False)
-                    captures.append(before.is_capture(moves[i - 1]))
-                    board.push(moves[i - 1])
-                    epd = board.epd()
-                    # 書本著法：從開局一路都在開局資料庫裡
-                    in_book = in_book and epd in BOOK_EPDS
-                    is_book = in_book
-                    opening = BOOK_NAMES.get(epd, opening)
-                multi = [] if board.is_game_over() else analyse(board, depth)
-                info = multi[0] if multi else None
-                score, wp = score_of(board, info)
-                second_wp = score_of(board, multi[1])[1] if len(multi) > 1 else None
-                pv = info.get("pv", []) if info else []
-                pv_san = pv_to_san(board, pv)
-                msg = {
-                    "type": "pos",
-                    "i": i,
-                    "score": score,
-                    "wp": round(wp, 2),
-                    "bestUci": pv[0].uci() if pv else None,
-                    "best": pv_san[0] if pv_san else None,
-                    "pv": pv_san,
-                    "depth": info.get("depth") if info else None,
-                    "opening": opening,
-                }
-                wps.append(wp)
-                if i > 0 and prev is not None:
-                    msg["judge"] = judge_move(i, before, moves[i - 1], moves[i - 2] if i >= 2 else None, prev, wp,
-                                              wps, classes, captures, book=is_book)
-                    classes.append(msg["judge"]["cls"])
-                prev = {
-                    "wp": wp,
-                    "second_wp": second_wp,
-                    "best_uci": msg["bestUci"],
-                    "best_san": msg["best"],
-                    "legal": board.legal_moves.count(),
-                }
-                positions.append(msg)
+            for msg in iter_analysis(game, depth):
                 yield ndjson(msg)
-            save_record(key, game, depth, positions)  # 分析完整跑完才存
             yield ndjson({"type": "done", "saved": True})
         except Exception as e:  # 讓前端看得到錯誤訊息
             yield ndjson({"type": "error", "error": f"分析中斷：{e}"})

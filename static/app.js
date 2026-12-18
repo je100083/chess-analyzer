@@ -1026,6 +1026,11 @@ function handleMsg(msg) {
     renderSummary();
     render();
     updateProgress();
+    if (state.pendingGo) { // 從弱點報告點進來：直接跳到那一步
+      const ply = state.pendingGo;
+      state.pendingGo = null;
+      go(ply, { sound: false });
+    }
   } else if (msg.type === 'pos') {
     state.pos[msg.i] = msg;
     renderSummary();
