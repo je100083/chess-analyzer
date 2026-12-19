@@ -32,6 +32,9 @@ ENGINE_PATH = os.environ.get(
 THREADS = int(os.environ.get("SF_THREADS", max(1, (os.cpu_count() or 2) - 1)))
 HASH_MB = int(os.environ.get("SF_HASH", 256))
 PORT = int(os.environ.get("PORT", 8765))
+# 每個局面最多算幾秒。有些殘局就算深度不高，要搜尋的變化也會暴增，沒有上限會卡住
+GAME_SECONDS = float(os.environ.get("SF_GAME_SECONDS", 15))   # 分析單一盤棋
+BATCH_SECONDS = float(os.environ.get("SF_BATCH_SECONDS", 5))  # 批次分析
 
 app = Flask(__name__, static_folder=str(BASE / "static"), static_url_path="")
 
@@ -49,17 +52,56 @@ def get_engine():
     return _engine
 
 
-def analyse(board, depth, multipv=2):
+class Stopped(Exception):
+    """使用者按了停止。"""
+
+
+class Canceller:
+    """讓別的執行緒可以立刻中斷正在跑的搜尋，不必等目前的局面算完。"""
+
+    def __init__(self):
+        self._guard = threading.Lock()
+        self._search = None
+        self.cancelled = False
+
+    def attach(self, search):
+        with self._guard:
+            self._search = search
+            if self.cancelled and search is not None:
+                search.stop()
+
+    def cancel(self):
+        with self._guard:
+            self.cancelled = True
+            if self._search is not None:
+                self._search.stop()
+
+
+def _search(board, limit, multipv, cancel):
+    with get_engine().analysis(board, limit, multipv=multipv) as search:
+        if cancel:
+            cancel.attach(search)
+        try:
+            search.wait()
+        finally:
+            if cancel:
+                cancel.attach(None)
+    if cancel and cancel.cancelled:
+        raise Stopped  # 算到一半的結果不能用
+    return search.multipv
+
+
+def analyse(board, depth, multipv=2, seconds=GAME_SECONDS, cancel=None):
     """分析單一局面，回傳前 multipv 個候選著法的資訊（list）。
-    引擎若當掉會自動重啟一次。"""
+    算到指定深度或 seconds 秒就停，先到先算。引擎若當掉會自動重啟一次。"""
     global _engine
-    limit = chess.engine.Limit(depth=depth)
+    limit = chess.engine.Limit(depth=depth, time=seconds)
     with _lock:
         try:
-            return get_engine().analyse(board, limit, multipv=multipv)
+            return _search(board, limit, multipv, cancel)
         except (chess.engine.EngineTerminatedError, chess.engine.EngineError):
             _engine = None
-            return get_engine().analyse(board, limit, multipv=multipv)
+            return _search(board, limit, multipv, cancel)
 
 
 # 持續分析用另一個引擎行程，不會跟整盤分析互搶
@@ -362,18 +404,19 @@ def save_record(key, game, depth, positions, folder=None):
 _opening_evals = {}  # (局面, 深度) → 引擎結果；同樣的開局局面在很多盤都會出現，不必重算
 
 
-def analyse_opening(board, depth):
+def analyse_opening(board, depth, **search):
     k = (board.epd(), depth)
     if k not in _opening_evals:
         if len(_opening_evals) > 20000:
             _opening_evals.clear()
-        _opening_evals[k] = analyse(board, depth)
+        _opening_evals[k] = analyse(board, depth, **search)
     return _opening_evals[k]
 
 
-def iter_analysis(game, depth, opening_only=False):
+def iter_analysis(game, depth, opening_only=False, **search):
     """逐一分析對局的每個局面，yield 每個局面的結果；全部跑完才存檔。
-    中途停止（generator 被關閉）就不存。opening_only 只分析前 OPENING_PLIES 個半步。"""
+    中途停止（generator 被關閉）就不存。opening_only 只分析前 OPENING_PLIES 個半步。
+    search 是傳給 analyse() 的時間上限等設定。"""
     moves = list(game.mainline_moves())
     partial = opening_only and len(moves) > OPENING_PLIES
     if partial:
@@ -401,9 +444,9 @@ def iter_analysis(game, depth, opening_only=False):
         if board.is_game_over():
             multi = []
         elif opening_only:
-            multi = analyse_opening(board, depth)
+            multi = analyse_opening(board, depth, **search)
         else:
-            multi = analyse(board, depth)
+            multi = analyse(board, depth, **search)
         info = multi[0] if multi else None
         score, wp = score_of(board, info)
         second_wp = score_of(board, multi[1])[1] if len(multi) > 1 else None
@@ -446,7 +489,7 @@ def needs_gaps(rec):
     return any("gap" not in p for p in rec["positions"])
 
 
-def iter_fill_gaps(rec):
+def iter_fill_gaps(rec, **search):
     """只補算舊紀錄缺的 gap（淺層就夠），原本較深的分析結果都保留。"""
     game = chess.pgn.read_game(io.StringIO(rec["pgn"]))
     board = game.board()
@@ -457,7 +500,7 @@ def iter_fill_gaps(rec):
         if "gap" not in pos:
             pos["gap"] = None
             if not board.is_game_over() and board.legal_moves.count() > 1:
-                multi = analyse(board, GAP_DEPTH)
+                multi = analyse(board, GAP_DEPTH, **search)
                 if len(multi) > 1:
                     best = multi[0].get("pv", [None])[0]
                     gap = abs(score_of(board, multi[0])[1] - score_of(board, multi[1])[1])
@@ -560,9 +603,11 @@ def api_chesscom_games():
 _batch = {"running": False, "stop": False, "total": 0, "done": 0, "analyzed": 0,
           "current": None, "ply": 0, "plies": 0, "errors": [], "user": None}
 _batch_lock = threading.Lock()
+_batch_cancel = Canceller()
 
 
-def batch_worker(pgns, depth, opening_only):
+def batch_worker(pgns, depth, opening_only, cancel):
+    search = {"seconds": BATCH_SECONDS, "cancel": cancel}
     try:
         for pgn in pgns:
             if _batch["stop"]:
@@ -585,14 +630,16 @@ def batch_worker(pgns, depth, opening_only):
             _batch["plies"] = min(plies, OPENING_PLIES) if opening_only else plies
             _batch["ply"] = 0
             try:
-                gen = (iter_fill_gaps(rec) if fill else
-                       (m["i"] for m in iter_analysis(game, depth, opening_only)))
+                gen = (iter_fill_gaps(rec, **search) if fill else
+                       (m["i"] for m in iter_analysis(game, depth, opening_only, **search)))
                 for i in gen:
                     _batch["ply"] = i
                     if _batch["stop"]:
                         gen.close()  # 不存半盤的結果
                         return
                 _batch["analyzed"] += 1
+            except Stopped:
+                return  # 不存半盤的結果
             except Exception as e:
                 _batch["errors"].append(f'{_batch["current"]}：{e}')
             _batch["done"] += 1
@@ -603,6 +650,7 @@ def batch_worker(pgns, depth, opening_only):
 
 @app.post("/api/batch")
 def api_batch_start():
+    global _batch_cancel
     data = request.get_json(force=True, silent=True) or {}
     pgns = [p for p in data.get("pgns", []) if isinstance(p, str)]
     depth = max(6, min(30, int(data.get("depth", 12) or 12)))
@@ -613,7 +661,8 @@ def api_batch_start():
         _batch.update({"running": True, "stop": False, "total": len(pgns), "done": 0, "analyzed": 0,
                        "current": None, "ply": 0, "plies": 0, "errors": [], "user": data.get("user"),
                        "depth": depth, "scope": "opening" if opening_only else "full"})
-        threading.Thread(target=batch_worker, args=(pgns, depth, opening_only), daemon=True).start()
+        _batch_cancel = Canceller()
+        threading.Thread(target=batch_worker, args=(pgns, depth, opening_only, _batch_cancel), daemon=True).start()
     return jsonify(_batch)
 
 
@@ -624,7 +673,9 @@ def api_batch_status():
 
 @app.post("/api/batch/stop")
 def api_batch_stop():
-    _batch["stop"] = True
+    with _batch_lock:
+        _batch["stop"] = True
+        _batch_cancel.cancel()
     return jsonify(_batch)
 
 
