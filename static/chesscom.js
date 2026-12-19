@@ -23,12 +23,20 @@ const ccDepths = { opening: 14, full: 12 }; // 兩種範圍各記各的深度
 $('#ccScope').addEventListener('change', () => { $('#ccDepth').value = ccDepths[$('#ccScope').value]; });
 $('#ccDepth').addEventListener('change', () => { ccDepths[$('#ccScope').value] = +$('#ccDepth').value || 12; });
 
+// 盤數可自行輸入，限制在 1–300；沒填或看不懂就用 20
+const CC_MAX_GAMES = 300;
+function ccCount() {
+  const n = Math.round(+$('#ccCount').value);
+  return n ? Math.max(1, Math.min(CC_MAX_GAMES, n)) : 20;
+}
+$('#ccCount').addEventListener('change', () => { $('#ccCount').value = ccCount(); });
+
 function loadCcPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem('chess-analyzer-cc') || '{}');
     if (p.user) $('#ccUser').value = p.user;
     if (p.tc) $('#ccTc').value = p.tc;
-    if (p.count) $('#ccCount').value = p.count;
+    if (p.count) { $('#ccCount').value = p.count; $('#ccCount').value = ccCount(); }
     if (p.scope) $('#ccScope').value = p.scope;
     if (p.depths) Object.assign(ccDepths, p.depths);
     else if (p.depth) ccDepths.full = +p.depth; // 舊版設定只有整盤分析的深度
@@ -40,7 +48,7 @@ function loadCcPrefs() {
 function saveCcPrefs() {
   try {
     localStorage.setItem('chess-analyzer-cc', JSON.stringify({
-      user: $('#ccUser').value.trim(), tc: $('#ccTc').value, count: $('#ccCount').value,
+      user: $('#ccUser').value.trim(), tc: $('#ccTc').value, count: ccCount(),
       scope: $('#ccScope').value, depths: ccDepths,
     }));
   } catch { /* 忽略 */ }
@@ -64,7 +72,7 @@ function setCcBusy(busy) {
 }
 
 function ccParams() {
-  return { user: $('#ccUser').value.trim(), tc: $('#ccTc').value, count: +$('#ccCount').value, depth: +$('#ccDepth').value || 12, scope: $('#ccScope').value };
+  return { user: $('#ccUser').value.trim(), tc: $('#ccTc').value, count: ccCount(), depth: +$('#ccDepth').value || 12, scope: $('#ccScope').value };
 }
 
 async function ccFetch() {

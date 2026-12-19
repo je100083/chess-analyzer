@@ -542,13 +542,16 @@ def user_result(code):
     return "loss"
 
 
+MAX_GAMES = 300  # 一次最多抓幾盤；改的話 static/chesscom.js 的 CC_MAX_GAMES 也要改
+
+
 @app.get("/api/chesscom/games")
 def api_chesscom_games():
     """抓某帳號最近 N 盤標準西洋棋對局（可篩選時間制）。"""
     user = request.args.get("user", "").strip().lower()
     if not user or not all(c.isalnum() or c in "-_" for c in user):
         return jsonify({"error": "請輸入正確的 Chess.com 帳號"}), 400
-    count = max(1, min(200, int(request.args.get("count", 20) or 20)))
+    count = max(1, min(MAX_GAMES, request.args.get("count", 20, type=int)))
     tc = request.args.get("tc", "all")
     try:
         archives = chesscom_get(f"https://api.chess.com/pub/player/{user}/games/archives").get("archives", [])
