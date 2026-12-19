@@ -1,7 +1,7 @@
 'use strict';
 /* 十維能力雷達圖。資料來自 /api/report 的 radar（算法見 radar.py）。 */
 
-const RADAR = { size: 440, r: 135, min: 20, max: 80 }; // 圓心 = 20 分、外圈 = 80 分
+const RADAR = { size: 440, r: 135, min: 0, max: 100 }; // 圓心 = 0 分、外圈 = 100 分
 const RADAR_GROUPS = { 開局: 1, 戰術: 2, 局面: 3, 實戰: 4 };
 const RADAR_ADVICE = {
   knowledge: '把常下的 1～2 套開局前 8 步弄熟，先求不在熟悉的局面吃虧。',
@@ -37,7 +37,7 @@ function radarGrid(axes) {
   const n = axes.length;
   const c = RADAR.size / 2;
   const ring = (s) => axes.map((_, i) => xy(radarPoint(i, n, s))).join(' ');
-  let g = [35, 65, 80].map((s) => `<polygon class="rd-ring" points="${ring(s)}"/>`).join('');
+  let g = [25, 75, 100].map((s) => `<polygon class="rd-ring" points="${ring(s)}"/>`).join('');
   g += axes.map((_, i) => {
     const [x, y] = radarPoint(i, n, RADAR.max);
     return `<line class="rd-ring" x1="${c}" y1="${c}" x2="${x}" y2="${y}"/>`;
@@ -48,7 +48,7 @@ function radarGrid(axes) {
 
 /** 刻度數字畫在最上層，放在第一、二條軸中間才不會和資料點重疊 */
 function radarTicks(n) {
-  return [20, 35, 50, 65, 80].map((s) => {
+  return [0, 25, 50, 75, 100].map((s) => {
     const p = radarPoint(0, n, s);
     const q = radarPoint(1, n, s);
     return `<text class="rd-tick" x="${((p[0] + q[0]) / 2).toFixed(1)}" y="${((p[1] + q[1]) / 2 + 3.5).toFixed(1)}" text-anchor="middle">${s}</text>`;
@@ -163,7 +163,7 @@ function radarHtml(rd) {
     <div class="rep-head"><h2>能力雷達圖</h2><span class="muted">${rd.games} 盤，其中 ${rd.fullGames} 盤整盤分析${elo}</span></div>
     <div class="rd-wrap">
       <div class="rd-chart">${radarSvg(rd.axes)}<div class="rd-tip" hidden></div>
-        <div class="muted rep-foot">粗虛線 = 50 分，和對手一樣，越往外越好。滿分是 0～100，但圖上只畫 20～80：20 分代表失誤已經是對手的 4 倍，80 分是只有四分之一，再外側幾乎用不到。細線是誤差範圍。</div></div>
+        <div class="muted rep-foot">粗虛線 = 50 分，和對手一樣，越往外越好。圓心是 0 分、最外圈是 100 分；75 分表示失誤只有對手的三分之一，25 分是對手的 3 倍。細線是誤差範圍。</div></div>
       <div class="rd-side">
         ${lines.length ? `<div class="rd-lines">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
         <table class="rep-table">${rows}</table>

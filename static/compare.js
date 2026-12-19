@@ -206,7 +206,7 @@ function compareHtml(d, p) {
   return `<div class="card">${head}
     <div class="rd-wrap">
       <div class="rd-chart">${compareSvg(d)}<div class="rd-tip" hidden></div>
-        <div class="muted rep-foot">粗虛線 = 50 分，代表這些對局裡所有人（含雙方對手）的平均，越往外越好。圖上只畫 20～80 分，外側幾乎用不到。</div></div>
+        <div class="muted rep-foot">粗虛線 = 50 分，代表這些對局裡所有人（含雙方對手）的平均，越往外越好。圓心是 0 分、最外圈是 100 分；75 分表示失誤只有平均的三分之一，25 分是平均的 3 倍。</div></div>
       <div class="rd-side">
         ${lines.length ? `<div class="rd-lines">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
         <table class="rep-table cmp-table">${rows}</table>
