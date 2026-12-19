@@ -419,6 +419,7 @@ def iter_analysis(game, depth, opening_only=False):
             "pv": pv_san,
             "depth": info.get("depth") if info else None,
             "opening": opening,
+            "gap": None if second_wp is None else round(abs(wp - second_wp), 1),
         }
         wps.append(wp)
         if i > 0 and prev is not None:
@@ -435,6 +436,38 @@ def iter_analysis(game, depth, opening_only=False):
         positions.append(msg)
         yield msg
     save_record(game_key(game), game, depth, positions, OPENING_DIR if partial else None)
+
+
+GAP_DEPTH = 12
+
+
+def needs_gaps(rec):
+    """舊紀錄沒有存「最佳與次佳著法的勝率差」。"""
+    return any("gap" not in p for p in rec["positions"])
+
+
+def iter_fill_gaps(rec):
+    """只補算舊紀錄缺的 gap（淺層就夠），原本較深的分析結果都保留。"""
+    game = chess.pgn.read_game(io.StringIO(rec["pgn"]))
+    board = game.board()
+    moves = list(game.mainline_moves())
+    for i, pos in enumerate(rec["positions"]):
+        if i > 0:
+            board.push(moves[i - 1])
+        if "gap" not in pos:
+            pos["gap"] = None
+            if not board.is_game_over() and board.legal_moves.count() > 1:
+                multi = analyse(board, GAP_DEPTH)
+                if len(multi) > 1:
+                    best = multi[0].get("pv", [None])[0]
+                    gap = abs(score_of(board, multi[0])[1] - score_of(board, multi[1])[1])
+                    # 淺層和原本的首選不同，表示不只一步可走
+                    pos["gap"] = round(gap, 1) if best and best.uci() == pos["bestUci"] else 0.0
+        yield i
+    rec["gapDepth"] = GAP_DEPTH
+    tmp = CACHE_DIR / f"{rec['key']}.tmp"
+    tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(CACHE_DIR / f"{rec['key']}.json")
 
 
 # ---------- Chess.com 抓棋譜 ----------
@@ -541,7 +574,9 @@ def batch_worker(pgns, depth, opening_only):
             key = game_key(game)
             rec = load_record(key)
             have = best_opening_depth(key) if opening_only else (rec["depth"] if rec else None)
-            if have and have >= depth:  # 分析過了
+            done_before = bool(have and have >= depth)
+            fill = done_before and not opening_only and needs_gaps(rec)
+            if done_before and not fill:  # 分析過了
                 _batch["done"] += 1
                 continue
             h = game.headers
@@ -550,9 +585,10 @@ def batch_worker(pgns, depth, opening_only):
             _batch["plies"] = min(plies, OPENING_PLIES) if opening_only else plies
             _batch["ply"] = 0
             try:
-                gen = iter_analysis(game, depth, opening_only)
-                for msg in gen:
-                    _batch["ply"] = msg["i"]
+                gen = (iter_fill_gaps(rec) if fill else
+                       (m["i"] for m in iter_analysis(game, depth, opening_only)))
+                for i in gen:
+                    _batch["ply"] = i
                     if _batch["stop"]:
                         gen.close()  # 不存半盤的結果
                         return

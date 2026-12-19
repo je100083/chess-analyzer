@@ -215,7 +215,7 @@ function renderReport(rep, p) {
       <div class="muted">還沒有 ${esc(rep.user)}${tcText} 分析過的對局，先按「抓棋譜並分析」。</div></div>`;
     return;
   }
-  panel.innerHTML = openingHtml(rep, tcText) + fullStatsHtml(rep);
+  panel.innerHTML = radarHtml(rep.radar) + openingHtml(rep, tcText) + fullStatsHtml(rep);
 }
 
 /* ---------------- 開局報告 ---------------- */

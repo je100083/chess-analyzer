@@ -9,7 +9,9 @@ from collections import defaultdict
 import chess
 import chess.pgn
 
+from errors import error_type, phase_of
 from opening_report import OPENING_PLIES, MoveHabits, build_opening_report
+from radar import build_radar, radar_game
 
 BAD = ("mistake", "blunder", "miss")
 PHASE_NAMES = {"opening": "開局", "middlegame": "中局", "endgame": "殘局"}
@@ -47,66 +49,6 @@ def time_class_of(tc):
     if est < 600:
         return "blitz"
     return "rapid"
-
-
-def phase_of(board, ply):
-    pieces = sum(len(board.pieces(pt, c)) for pt in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
-                 for c in (chess.WHITE, chess.BLACK))
-    if pieces <= 6:
-        return "endgame"
-    if ply < OPENING_PLIES:
-        return "opening"
-    return "middlegame"
-
-
-def user_mate(score, color):
-    """分數中的殺棋步數，換成該玩家視角（正 = 他能殺對方）；沒有殺棋回傳 None。"""
-    m = score.get("mate")
-    if m is None or m == 0:
-        return None
-    return m if color == chess.WHITE else -m
-
-
-VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
-
-
-def material(board, color):
-    """color 方的子力減去對方的子力。"""
-    return sum(VALUE[p.piece_type] * (1 if p.color == color else -1) for p in board.piece_map().values())
-
-
-def pv_swing(board, sans, color, plies=4):
-    """照引擎的最佳變化走幾步後，color 方子力的增減。"""
-    b = board.copy(stack=False)
-    start = material(b, color)
-    for san in (sans or [])[:plies]:
-        try:
-            b.push_san(san)
-        except ValueError:
-            break
-    return material(b, color) - start
-
-
-def error_type(cls, before, after, pos_before, pos_after, color):
-    bm = user_mate(pos_before["score"], color)
-    am = user_mate(pos_after["score"], color)
-    if am is not None and am < 0 and not (bm is not None and bm < 0):
-        return "allowed_mate"
-    if bm is not None and bm > 0 and not (am is not None and am > 0):
-        return "missed_mate"
-    # 對方的最佳回應能讓你丟子 → 送子 / 被戰術得子
-    if pv_swing(after, pos_after.get("pv"), color) <= -2:
-        reply = pos_after.get("bestUci")
-        mv = chess.Move.from_uci(reply) if reply else None
-        if mv and mv in after.legal_moves and after.is_capture(mv) and not after.is_en_passant(mv):
-            victim = after.piece_at(mv.to_square)
-            if victim and victim.piece_type != chess.PAWN:
-                return "hung_piece"
-        return "allowed_tactic"
-    # 你原本的最佳著法能得子 → 錯過戰術
-    if cls == "miss" or pv_swing(before, pos_before.get("pv"), color) >= 2:
-        return "missed_tactic"
-    return "positional"
 
 
 def sustained(values, test):
@@ -247,6 +189,13 @@ def cached_stats(rec, user):
     return _stats_cache[k]
 
 
+def cached_radar(rec, user):
+    k = ("radar", rec["key"], rec["saved"], rec["depth"], rec.get("gapDepth"), len(rec["positions"]), user.lower())
+    if k not in _stats_cache:
+        _stats_cache[k] = radar_game(rec, user)
+    return _stats_cache[k]
+
+
 def build_report(full_records, opening_records, user, tc="all", limit=None):
     """full_records 是整盤分析，opening_records 只分析了開局。
     開局報告兩種都用（同一盤取較深的）；其他統計只用整盤分析。"""
@@ -264,9 +213,11 @@ def build_report(full_records, opening_records, user, tc="all", limit=None):
     if limit:
         picked = picked[:limit]
     opening = build_opening_report(picked)
+    # 雷達圖多半需要整盤分析，所以有整盤紀錄就用整盤的
+    radar = build_radar([cached_radar(full.get(g["key"], deepest[g["key"]]), user) for g in picked])
     games = [cached_stats(full[g["key"]], user) for g in picked if g["key"] in full]
     if not games:
-        return {"user": user, "games": 0, "opening": opening}
+        return {"user": user, "games": 0, "opening": opening, "radar": radar}
 
     all_moves = [m for g in games for m in g["moves"]]
     n = len(games)
@@ -326,6 +277,7 @@ def build_report(full_records, opening_records, user, tc="all", limit=None):
         "timePressure": time_pressure,
         "errorTypes": error_types,
         "opening": opening,
+        "radar": radar,
         "conversion": conversion,
         "worst": worst[:12],
         "insights": insights(overall, by_phase, by_color, time_pressure, error_types, conversion, n),

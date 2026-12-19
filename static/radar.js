@@ -1,0 +1,174 @@
+'use strict';
+/* 十維能力雷達圖。資料來自 /api/report 的 radar（算法見 radar.py）。 */
+
+const RADAR = { size: 440, r: 135, min: 20, max: 80 }; // 圓心 = 20 分、外圈 = 80 分
+const RADAR_GROUPS = { 開局: 1, 戰術: 2, 局面: 3, 實戰: 4 };
+const RADAR_ADVICE = {
+  knowledge: '把常下的 1～2 套開局前 8 步弄熟，先求不在熟悉的局面吃虧。',
+  response: '對方走出沒看過的著法時先停下來：這步有沒有漏洞？沒有的話，照原則出子、入堡。',
+  alertness: '對方每走一步，先問「這步留下了什麼弱點」，再想自己的計畫。',
+  calculation: '多做需要算 3～4 步的戰術題，關鍵局面把對方最強的回應算完再走。',
+  defence: '走子前固定檢查：對方下一步有沒有將軍、吃子或雙重攻擊？',
+  positional: '看有講解的大師對局，練習在平靜局面找出位置最差的子並改善它。',
+  endgame: '從王兵殘局和車兵殘局開始練，這兩種最常出現。',
+  time: '開局和簡單局面走快一點，把時間留給中局；也可以多下有加秒的時間制。',
+  conversion: '領先時先求穩：換子、消除對方的反擊，不必找最漂亮的贏法。',
+  resistance: '落後時找最讓對方為難的著法，保留子力和複雜度，不要急著換子。',
+};
+
+function radarLack(a) {
+  if (a.spread !== null) return `誤差太大（±${Math.round(a.spread)}）`;
+  if (Math.min(a.n, a.nOpp) < a.need) return `${Math.min(a.n, a.nOpp)} / ${a.need} 次`;
+  return `只有 ${a.games} 盤`;
+}
+
+const radarUnit = (key) => (key === 'time' ? ' 倍' : '%');
+
+function radarPoint(i, n, score) {
+  const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+  const v = Math.max(RADAR.min, Math.min(RADAR.max, score));
+  const d = (RADAR.r * (v - RADAR.min)) / (RADAR.max - RADAR.min);
+  return [RADAR.size / 2 + d * Math.cos(a), RADAR.size / 2 + d * Math.sin(a)];
+}
+const xy = (p) => p.map((v) => v.toFixed(1)).join(',');
+
+function radarSvg(axes) {
+  const n = axes.length;
+  const c = RADAR.size / 2;
+  const ring = (s) => axes.map((_, i) => xy(radarPoint(i, n, s))).join(' ');
+  let g = [35, 65, 80].map((s) => `<polygon class="rd-ring" points="${ring(s)}"/>`).join('');
+  g += axes.map((_, i) => {
+    const [x, y] = radarPoint(i, n, RADAR.max);
+    return `<line class="rd-ring" x1="${c}" y1="${c}" x2="${x}" y2="${y}"/>`;
+  }).join('');
+  g += `<polygon class="rd-base" points="${ring(50)}"/>`;
+
+  // 外圈的分組色弧
+  const arc = (from, to, group) => {
+    const R = RADAR.r + 9;
+    const at = (i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      return `${(c + R * Math.cos(a)).toFixed(1)} ${(c + R * Math.sin(a)).toFixed(1)}`;
+    };
+    return `<path class="rd-arc" style="stroke:var(--rd-${RADAR_GROUPS[group]})" d="M${at(from - 0.42)} A${R} ${R} 0 0 1 ${at(to + 0.42)}"/>`;
+  };
+  for (let i = 0; i < n;) {
+    let j = i;
+    while (j + 1 < n && axes[j + 1].group === axes[i].group) j++;
+    g += arc(i, j, axes[i].group);
+    i = j + 1;
+  }
+
+  // 資料不足的軸不畫點，連線也在那裡斷開，避免看起來像 0 分
+  const known = axes.map((a, i) => (a.score === null ? null : radarPoint(i, n, a.score)));
+  if (known.every(Boolean)) g += `<polygon class="rd-area" points="${known.map(xy).join(' ')}"/>`;
+  known.forEach((p, i) => {
+    const q = known[(i + 1) % n];
+    if (p && q) g += `<line class="rd-line" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>`;
+  });
+  axes.forEach((a, i) => {
+    if (!known[i]) return;
+    const [x1, y1] = radarPoint(i, n, a.score - a.spread);
+    const [x2, y2] = radarPoint(i, n, a.score + a.spread);
+    g += `<line class="rd-err" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  });
+  axes.forEach((a, i) => {
+    const ang = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const lx = c + (RADAR.r + 20) * Math.cos(ang);
+    const vertical = Math.abs(Math.cos(ang)) < 0.1;
+    // 正上、正下的標籤要多讓開一點，才不會壓到色弧
+    const ly = c + (RADAR.r + 24) * Math.sin(ang) + (vertical ? (Math.sin(ang) < 0 ? -10 : 8) : 0);
+    const anchor = vertical ? 'middle' : Math.cos(ang) > 0 ? 'start' : 'end';
+    g += `<text class="rd-label" x="${lx.toFixed(1)}" y="${(ly - 2).toFixed(1)}" text-anchor="${anchor}">${esc(a.name)}</text>
+      <text class="rd-value${a.score === null ? ' none' : ''}" x="${lx.toFixed(1)}" y="${(ly + 14).toFixed(1)}" text-anchor="${anchor}">${a.score === null ? '資料不足' : Math.round(a.score)}</text>`;
+    if (known[i]) {
+      g += `<g class="rd-hit" data-axis="${i}" tabindex="0" role="img" aria-label="${esc(a.name)} ${Math.round(a.score)} 分">
+        <circle cx="${known[i][0]}" cy="${known[i][1]}" r="13" fill="transparent"/>
+        <circle class="rd-dot" cx="${known[i][0]}" cy="${known[i][1]}" r="4.5"/></g>`;
+    }
+  });
+  return `<svg viewBox="0 32 ${RADAR.size} 378" role="group" aria-label="十維能力雷達圖">${g}</svg>`;
+}
+
+function radarHtml(rd) {
+  if (!rd || !rd.games) return '';
+  const known = rd.axes.filter((a) => a.score !== null);
+  // 誤差範圍約是 80% 區間；同時看 10 項容易誤報，所以放寬 1.5 倍（約 95%）才說是強項或弱項
+  const clear = known.filter((a) => Math.abs(a.score - 50) > a.spread * 1.5).sort((a, b) => a.score - b.score);
+  const weak = clear.filter((a) => a.score < 50).slice(0, 2);
+  const strong = clear.filter((a) => a.score > 50).slice(-2).reverse();
+  const names = (list) => list.map((a) => `<b>${esc(a.name)}</b>（${Math.round(a.score)}）`).join('、');
+  const lines = [];
+  if (strong.length) lines.push(`比對手好：${names(strong)}`);
+  if (weak.length) {
+    lines.push(`不如對手：${names(weak)}`);
+    lines.push(`<span class="muted">${esc(weak[0].name)}：${esc(RADAR_ADVICE[weak[0].key])}</span>`);
+  }
+  if (!clear.length && known.length) lines.push('目前各項和對手的差距都不夠明確，還不能說是強項或弱項。');
+
+  const missing = rd.axes.length - known.length;
+  const notes = [];
+  if (missing) {
+    notes.push(`有 ${missing} 項資料不足。除了開局兩項，其他都需要整盤分析，目前有 ${rd.fullGames} 盤；把「範圍」改成「整盤」再分析，建議累積到 50 盤以上。`);
+  }
+  if (rd.missingGaps) {
+    notes.push(`有 ${rd.missingGaps} 盤是舊版的整盤分析，缺少「戰術計算」和「局面理解」的資料；範圍選「整盤」、深度不高於當時的設定，再按一次「抓棋譜並分析」就會快速補算。`);
+  }
+
+  let group = '';
+  const rows = rd.axes.map((a) => {
+    const head = a.group === group ? '' : `<tr class="rd-group"><th><span class="rd-key" style="background:var(--rd-${RADAR_GROUPS[a.group]})"></span>${a.group}</th><th>你</th><th>對手</th><th>分數</th></tr>`;
+    group = a.group;
+    const val = (v) => (v === null ? '–' : `${v}${radarUnit(a.key)}`);
+    return `${head}<tr><td>${esc(a.name)}<div class="muted rd-unit">${esc(a.unit)}</div></td>
+      <td>${val(a.mine)}</td><td>${val(a.theirs)}</td>
+      <td class="nowrap">${a.score === null ? `<span class="muted">資料不足</span><div class="muted rd-unit">${radarLack(a)}</div>` : `<b>${Math.round(a.score)}</b> <span class="muted">±${Math.round(a.spread)}</span>`}</td></tr>`;
+  }).join('');
+
+  const sharp = rd.sharp;
+  const times = (s) => (s.sharp !== null && s.calm ? `${(s.sharp / s.calm).toFixed(1)} 倍` : '–');
+  const extra = rd.fullGames >= 8 ? `<div class="tiles rd-extra">
+      <div class="tile"><div class="tile-k">複雜局面的失誤率</div><div class="tile-v">${times(sharp.me)}</div>
+        <div class="tile-sub muted">相對於平靜局面；對手是 ${times(sharp.opp)}</div></div>
+      <div class="tile"><div class="tile-k">每盤表現的波動</div><div class="tile-v">${rd.stability.me === null ? '–' : `±${rd.stability.me}`}</div>
+        <div class="tile-sub muted">每盤準確度的標準差，越小越穩；對手是 ${rd.stability.opp === null ? '–' : `±${rd.stability.opp}`}</div></div></div>` : '';
+
+  const elo = rd.myElo && rd.oppElo ? ` · 平均等級分 ${rd.myElo}，對手 ${rd.oppElo}` : '';
+  return `<div class="card">
+    <div class="rep-head"><h2>能力雷達圖</h2><span class="muted">${rd.games} 盤，其中 ${rd.fullGames} 盤整盤分析${elo}</span></div>
+    <div class="rd-wrap">
+      <div class="rd-chart">${radarSvg(rd.axes)}<div class="rd-tip" hidden></div>
+        <div class="muted rep-foot">粗虛線 = 50 分，和對手一樣。越往外越好；圓心是 20 分，最外圈是 80 分。細線是誤差範圍。</div></div>
+      <div class="rd-side">
+        ${lines.length ? `<div class="rd-lines">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
+        <table class="rep-table">${rows}</table>
+        <div class="muted rep-foot">「你」和「對手」的數字都是越低越好。分數 = 對手 ÷（你＋對手）：67 分表示你的失誤只有對手的一半。</div>
+      </div>
+    </div>
+    ${extra}
+    ${notes.map((t) => `<div class="muted rep-foot">${t}</div>`).join('')}
+  </div>`;
+}
+
+/* 滑鼠移到或用鍵盤選到某一點時顯示細節 */
+function radarTip(el) {
+  const tip = document.querySelector('.rd-tip');
+  if (!tip) return;
+  if (!el) { tip.hidden = true; return; }
+  const a = cc.report.radar.axes[+el.dataset.axis];
+  tip.textContent = '';
+  const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; tip.append(d); };
+  add('rd-tip-v', `${Math.round(a.score)} 分 ±${Math.round(a.spread)}`);
+  add('', a.name);
+  add('muted', `你 ${a.mine}${radarUnit(a.key)} · 對手 ${a.theirs}${radarUnit(a.key)}`);
+  add('muted', `${a.games} 盤，你有 ${a.n} 次`);
+  tip.hidden = false;
+  const box = tip.parentElement.getBoundingClientRect();
+  const p = el.querySelector('.rd-dot').getBoundingClientRect();
+  const left = p.left - box.left + p.width / 2 - tip.offsetWidth / 2;
+  tip.style.left = `${Math.max(0, Math.min(box.width - tip.offsetWidth, left))}px`;
+  tip.style.top = `${p.top - box.top - tip.offsetHeight - 8}px`;
+}
+['pointerover', 'focusin'].forEach((t) => $('#reportPanel').addEventListener(t, (e) => radarTip(e.target.closest('.rd-hit'))));
+$('#reportPanel').addEventListener('focusout', () => radarTip(null));
+$('#reportPanel').addEventListener('pointerleave', () => radarTip(null));
