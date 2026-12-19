@@ -32,7 +32,8 @@ function radarPoint(i, n, score) {
 }
 const xy = (p) => p.map((v) => v.toFixed(1)).join(',');
 
-function radarSvg(axes) {
+/** 底圖：同心圈、軸線、50 分基準線和刻度數字 */
+function radarGrid(axes) {
   const n = axes.length;
   const c = RADAR.size / 2;
   const ring = (s) => axes.map((_, i) => xy(radarPoint(i, n, s))).join(' ');
@@ -42,6 +43,34 @@ function radarSvg(axes) {
     return `<line class="rd-ring" x1="${c}" y1="${c}" x2="${x}" y2="${y}"/>`;
   }).join('');
   g += `<polygon class="rd-base" points="${ring(50)}"/>`;
+  return g;
+}
+
+/** 刻度數字畫在最上層，放在第一、二條軸中間才不會和資料點重疊 */
+function radarTicks(n) {
+  return [20, 35, 50, 65, 80].map((s) => {
+    const p = radarPoint(0, n, s);
+    const q = radarPoint(1, n, s);
+    return `<text class="rd-tick" x="${((p[0] + q[0]) / 2).toFixed(1)}" y="${((p[1] + q[1]) / 2 + 3.5).toFixed(1)}" text-anchor="middle">${s}</text>`;
+  }).join('');
+}
+
+function radarLabelAt(i, n) {
+  const c = RADAR.size / 2;
+  const ang = -Math.PI / 2 + (2 * Math.PI * i) / n;
+  const vertical = Math.abs(Math.cos(ang)) < 0.1;
+  return {
+    x: (c + (RADAR.r + 20) * Math.cos(ang)).toFixed(1),
+    // 正上、正下的標籤要多讓開一點，才不會壓到色弧
+    y: c + (RADAR.r + 24) * Math.sin(ang) + (vertical ? (Math.sin(ang) < 0 ? -10 : 8) : 0),
+    anchor: vertical ? 'middle' : Math.cos(ang) > 0 ? 'start' : 'end',
+  };
+}
+
+function radarSvg(axes) {
+  const n = axes.length;
+  const c = RADAR.size / 2;
+  let g = radarGrid(axes);
 
   // 外圈的分組色弧
   const arc = (from, to, group) => {
@@ -72,15 +101,11 @@ function radarSvg(axes) {
     const [x2, y2] = radarPoint(i, n, a.score + a.spread);
     g += `<line class="rd-err" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
   });
+  g += radarTicks(n);
   axes.forEach((a, i) => {
-    const ang = -Math.PI / 2 + (2 * Math.PI * i) / n;
-    const lx = c + (RADAR.r + 20) * Math.cos(ang);
-    const vertical = Math.abs(Math.cos(ang)) < 0.1;
-    // 正上、正下的標籤要多讓開一點，才不會壓到色弧
-    const ly = c + (RADAR.r + 24) * Math.sin(ang) + (vertical ? (Math.sin(ang) < 0 ? -10 : 8) : 0);
-    const anchor = vertical ? 'middle' : Math.cos(ang) > 0 ? 'start' : 'end';
-    g += `<text class="rd-label" x="${lx.toFixed(1)}" y="${(ly - 2).toFixed(1)}" text-anchor="${anchor}">${esc(a.name)}</text>
-      <text class="rd-value${a.score === null ? ' none' : ''}" x="${lx.toFixed(1)}" y="${(ly + 14).toFixed(1)}" text-anchor="${anchor}">${a.score === null ? '資料不足' : Math.round(a.score)}</text>`;
+    const { x, y, anchor } = radarLabelAt(i, n);
+    g += `<text class="rd-label" x="${x}" y="${(y - 2).toFixed(1)}" text-anchor="${anchor}">${esc(a.name)}</text>
+      <text class="rd-value${a.score === null ? ' none' : ''}" x="${x}" y="${(y + 14).toFixed(1)}" text-anchor="${anchor}">${a.score === null ? '資料不足' : Math.round(a.score)}</text>`;
     if (known[i]) {
       g += `<g class="rd-hit" data-axis="${i}" tabindex="0" role="img" aria-label="${esc(a.name)} ${Math.round(a.score)} 分">
         <circle cx="${known[i][0]}" cy="${known[i][1]}" r="13" fill="transparent"/>
@@ -138,7 +163,7 @@ function radarHtml(rd) {
     <div class="rep-head"><h2>能力雷達圖</h2><span class="muted">${rd.games} 盤，其中 ${rd.fullGames} 盤整盤分析${elo}</span></div>
     <div class="rd-wrap">
       <div class="rd-chart">${radarSvg(rd.axes)}<div class="rd-tip" hidden></div>
-        <div class="muted rep-foot">粗虛線 = 50 分，和對手一樣。越往外越好；圓心是 20 分，最外圈是 80 分。細線是誤差範圍。</div></div>
+        <div class="muted rep-foot">粗虛線 = 50 分，和對手一樣，越往外越好。滿分是 0～100，但圖上只畫 20～80：20 分代表失誤已經是對手的 4 倍，80 分是只有四分之一，再外側幾乎用不到。細線是誤差範圍。</div></div>
       <div class="rd-side">
         ${lines.length ? `<div class="rd-lines">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
         <table class="rep-table">${rows}</table>
@@ -152,19 +177,25 @@ function radarHtml(rd) {
 
 /* 滑鼠移到或用鍵盤選到某一點時顯示細節 */
 function radarTip(el) {
-  const tip = document.querySelector('.rd-tip');
+  const tip = document.querySelector('#reportPanel .rd-tip');
   if (!tip) return;
   if (!el) { tip.hidden = true; return; }
   const a = cc.report.radar.axes[+el.dataset.axis];
+  showRadarTip(tip, el, [
+    ['rd-tip-v', `${Math.round(a.score)} 分 ±${Math.round(a.spread)}`],
+    ['', a.name],
+    ['muted', `你 ${a.mine}${radarUnit(a.key)} · 對手 ${a.theirs}${radarUnit(a.key)}`],
+    ['muted', `${a.games} 盤，你有 ${a.n} 次`],
+  ]);
+}
+
+/** 把提示框放在 el 這個資料點上方；lines 是 [class, 文字] */
+function showRadarTip(tip, el, lines) {
   tip.textContent = '';
-  const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; tip.append(d); };
-  add('rd-tip-v', `${Math.round(a.score)} 分 ±${Math.round(a.spread)}`);
-  add('', a.name);
-  add('muted', `你 ${a.mine}${radarUnit(a.key)} · 對手 ${a.theirs}${radarUnit(a.key)}`);
-  add('muted', `${a.games} 盤，你有 ${a.n} 次`);
+  lines.forEach(([cls, text]) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; tip.append(d); });
   tip.hidden = false;
   const box = tip.parentElement.getBoundingClientRect();
-  const p = el.querySelector('.rd-dot').getBoundingClientRect();
+  const p = el.querySelector('.rd-dot, .rd-dot-at').getBoundingClientRect();
   const left = p.left - box.left + p.width / 2 - tip.offsetWidth / 2;
   tip.style.left = `${Math.max(0, Math.min(box.width - tip.offsetWidth, left))}px`;
   tip.style.top = `${p.top - box.top - tip.offsetHeight - 8}px`;

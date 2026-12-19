@@ -21,7 +21,7 @@ import chess.engine
 import chess.pgn
 from flask import Flask, Response, jsonify, request
 
-from report import OPENING_PLIES, build_report
+from report import OPENING_PLIES, build_report, compare_players
 
 BASE = Path(__file__).resolve().parent
 ENGINE_PATH = os.environ.get(
@@ -604,7 +604,7 @@ def api_chesscom_games():
 # ---------- 背景批次分析 ----------
 
 _batch = {"running": False, "stop": False, "total": 0, "done": 0, "analyzed": 0,
-          "current": None, "ply": 0, "plies": 0, "errors": [], "user": None}
+          "current": None, "ply": 0, "plies": 0, "errors": [], "user": None, "compare": None}
 _batch_lock = threading.Lock()
 _batch_cancel = Canceller()
 
@@ -663,6 +663,7 @@ def api_batch_start():
             return jsonify({"error": "已經有批次分析在進行中"}), 409
         _batch.update({"running": True, "stop": False, "total": len(pgns), "done": 0, "analyzed": 0,
                        "current": None, "ply": 0, "plies": 0, "errors": [], "user": data.get("user"),
+                       "compare": data.get("compare"),  # 棋手對比的設定，重新整理網頁後接回進度用
                        "depth": depth, "scope": "opening" if opening_only else "full"})
         _batch_cancel = Canceller()
         threading.Thread(target=batch_worker, args=(pgns, depth, opening_only, _batch_cancel), daemon=True).start()
@@ -691,12 +692,27 @@ def api_report():
     tc = request.args.get("tc", "all")
     limit = int(request.args.get("limit", 0) or 0) or None
 
-    def records_in(folder):
-        recs = (load_record(f.stem, folder) for f in (folder.glob("*.json") if folder.exists() else []))
-        return [r for r in recs if r and user.lower() in
-                (str(r.get("white", "")).lower(), str(r.get("black", "")).lower())]
+    return jsonify(build_report(records_of([user], CACHE_DIR), records_of([user], OPENING_DIR), user, tc, limit))
 
-    return jsonify(build_report(records_in(CACHE_DIR), records_in(OPENING_DIR), user, tc, limit))
+
+def records_of(users, folder):
+    """folder 裡有這些玩家的所有分析紀錄。"""
+    names = {u.lower() for u in users}
+    recs = (load_record(f.stem, folder) for f in (folder.glob("*.json") if folder.exists() else []))
+    return [r for r in recs if r and names & {str(r.get("white", "")).lower(), str(r.get("black", "")).lower()}]
+
+
+@app.get("/api/compare")
+def api_compare():
+    """兩位棋手的十維雷達圖對比，只用已經分析過的對局。"""
+    users = [request.args.get(k, "").strip() for k in ("a", "b")]
+    if not all(users):
+        return jsonify({"error": "請輸入兩個帳號"}), 400
+    if users[0].lower() == users[1].lower():
+        return jsonify({"error": "兩個帳號相同，請輸入不同的棋手"}), 400
+    limit = max(0, request.args.get("limit", 0, type=int)) or None
+    return jsonify(compare_players(records_of(users, CACHE_DIR), records_of(users, OPENING_DIR),
+                                   users, request.args.get("tc", "all"), limit))
 
 
 CHECK_DEPTH = 18

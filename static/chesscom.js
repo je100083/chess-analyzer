@@ -13,6 +13,8 @@ function setTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   $('#tabPgn').hidden = name !== 'pgn';
   $('#tabCc').hidden = name !== 'cc';
+  $('#tabCompare').hidden = name !== 'compare';
+  document.body.dataset.tab = name; // 對比分頁只顯示對比結果，其他分頁只顯示弱點報告
   try { localStorage.setItem('chess-analyzer-tab', name); } catch { /* 忽略 */ }
 }
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => setTab(t.dataset.tab)));
@@ -25,10 +27,11 @@ $('#ccDepth').addEventListener('change', () => { ccDepths[$('#ccScope').value] =
 
 // 盤數可自行輸入，限制在 1–300；沒填或看不懂就用 20
 const CC_MAX_GAMES = 300;
-function ccCount() {
-  const n = Math.round(+$('#ccCount').value);
-  return n ? Math.max(1, Math.min(CC_MAX_GAMES, n)) : 20;
+function gameCount(input, fallback) {
+  const n = Math.round(+input.value);
+  return n ? Math.max(1, Math.min(CC_MAX_GAMES, n)) : fallback;
 }
+const ccCount = () => gameCount($('#ccCount'), 20);
 $('#ccCount').addEventListener('change', () => { $('#ccCount').value = ccCount(); });
 
 function loadCcPrefs() {
@@ -513,7 +516,7 @@ $('#reportPanel').addEventListener('toggle', (e) => {
 
 loadCcPrefs();
 fetch('/api/batch').then((r) => r.json()).then((b) => {
-  if (b.running) { // 背景還在分析：接回進度
+  if (b.running && !b.compare) { // 背景還在分析：接回進度
     if (b.user) $('#ccUser').value = b.user;
     setTab('cc');
     startPolling();

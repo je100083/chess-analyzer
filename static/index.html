@@ -17,6 +17,7 @@
     <div class="tabs" role="tablist">
       <button class="tab active" data-tab="pgn" role="tab">PGN 棋譜</button>
       <button class="tab" data-tab="cc" role="tab">Chess.com 帳號</button>
+      <button class="tab" data-tab="compare" role="tab">棋手對比</button>
     </div>
 
     <div id="tabCc" class="tab-body" hidden>
@@ -56,6 +57,33 @@
       <div class="muted cc-note">棋譜透過 Chess.com 公開 API 抓取，不需要登入；分析在背景進行，關掉網頁也會繼續。分析過的對局會跳過。</div>
     </div>
 
+    <div id="tabCompare" class="tab-body" hidden>
+      <div class="row cc-row">
+        <label><span class="cmp-mark a"></span>棋手一 <input type="text" id="cmpA" class="cc-name" placeholder="Chess.com 帳號" spellcheck="false" autocomplete="off"></label>
+        <label><span class="cmp-mark b"></span>棋手二 <input type="text" id="cmpB" class="cc-name" placeholder="Chess.com 帳號" spellcheck="false" autocomplete="off"></label>
+        <label title="不同時間制的失誤率差很多，比同一種才公平">時間制
+          <select id="cmpTc">
+            <option value="blitz" selected>閃電棋</option>
+            <option value="rapid">快棋</option>
+            <option value="bullet">子彈棋</option>
+            <option value="daily">每日棋</option>
+            <option value="all">全部</option>
+          </select>
+        </label>
+        <label class="depth" title="可輸入 1–300；分析過的對局會自動跳過">每人最近 <input type="number" id="cmpCount" value="50" min="1" max="300"> 盤</label>
+        <span class="spacer"></span>
+        <button id="cmpShowBtn" class="btn" title="只用已經分析過的對局，馬上看結果">只看結果</button>
+        <button id="cmpStopBtn" class="btn" hidden>停止</button>
+        <button id="cmpRunBtn" class="btn primary">抓棋譜並對比</button>
+      </div>
+      <div id="cmpProgress" class="cmp-progress" hidden>
+        <div class="bar"><div id="cmpProgressBar"></div></div>
+        <span id="cmpProgressText" class="muted"></span>
+      </div>
+      <div id="cmpError" class="error" hidden></div>
+      <div class="muted cc-note">兩人都用整盤分析、深度 12，一盤約 10 多秒；分析過的對局會跳過，關掉網頁也會繼續。建議每人 50 盤以上。</div>
+    </div>
+
     <div id="tabPgn" class="tab-body">
     <textarea id="pgn" spellcheck="false" placeholder="在這裡貼上 PGN 棋譜，或把 .pgn 檔拖進來…&#10;&#10;例如：1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"></textarea>
     <div class="row">
@@ -83,6 +111,7 @@
   </section>
 
   <section id="reportPanel" hidden></section>
+  <section id="comparePanel" hidden></section>
 
   <section id="analysis" hidden>
     <div class="board-col">
@@ -136,5 +165,6 @@
 <script src="app.js"></script>
 <script src="chesscom.js"></script>
 <script src="radar.js"></script>
+<script src="compare.js"></script>
 </body>
 </html>

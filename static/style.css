@@ -306,7 +306,7 @@ select { max-width: 420px; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 .cc-row { margin-top: 0; }
-#ccUser { font: inherit; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--card); color: var(--text); width: 180px; }
+#ccUser, .cc-name { font: inherit; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--card); color: var(--text); width: 180px; }
 #ccProgress { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 #ccProgress .bar { flex: 1; height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; }
 #ccProgressBar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
@@ -431,6 +431,7 @@ details.card > summary { cursor: pointer; }
 .rd-hit:hover .rd-dot, .rd-hit:focus-visible .rd-dot { stroke: var(--text); }
 .rd-label { font-size: 13px; fill: var(--text); }
 .rd-value { font-size: 14px; font-weight: 700; fill: var(--text); }
+.rd-tick { font-size: 10px; fill: var(--muted); paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
 .rd-value.none { font-size: 11.5px; font-weight: 400; fill: var(--muted); }
 .rd-tip { position: absolute; pointer-events: none; z-index: 2; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 13px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
 .rd-tip-v { font-weight: 700; font-size: 15px; }
@@ -441,3 +442,31 @@ details.card > summary { cursor: pointer; }
 .rd-unit { font-size: 12px; }
 .rd-extra { margin-top: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 @media (max-width: 860px) { .rd-wrap { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- 棋手對比 ---------- */
+body[data-tab="compare"] #reportPanel, body:not([data-tab="compare"]) #comparePanel { display: none; }
+#comparePanel { margin-bottom: 16px; }
+.cc-name { width: 160px; }
+.cmp-progress { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.cmp-progress .bar { flex: 1; height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; }
+#cmpProgressBar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+/* 顏色之外再用形狀區分：棋手一圓點實線，棋手二方塊虛線 */
+.cmp-mark { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; background: var(--rd-1); border-radius: 50%; }
+.cmp-mark.b { background: var(--rd-2); border-radius: 2px; }
+.cmp-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.cmp-player { background: var(--bg); border-radius: 8px; padding: 10px 12px; }
+.cmp-player b { font-size: 16px; overflow-wrap: anywhere; }
+.cmp-a { --cmp: var(--rd-1); }
+.cmp-b { --cmp: var(--rd-2); }
+.cmp-area { fill: var(--cmp); opacity: .1; }
+.cmp-line { stroke: var(--cmp); stroke-width: 2; stroke-linecap: round; }
+.cmp-b .cmp-line { stroke-dasharray: 6 4; }
+.cmp-glyph { fill: var(--cmp); stroke: var(--card); stroke-width: 2; }
+.rd-hit:hover .cmp-glyph, .rd-hit:focus-visible .cmp-glyph { stroke: var(--text); }
+.cmp-value { font-size: 13.5px; font-weight: 700; fill: var(--text); }
+.cmp-value .cmp-a, .cmp-value .cmp-b { fill: var(--cmp); }
+.cmp-value .none { font-weight: 400; fill: var(--muted); }
+.cmp-table td { vertical-align: top; }
+.cmp-table th { overflow-wrap: anywhere; }
+.cmp-table td:last-child .muted { white-space: nowrap; }
+#comparePanel .rd-tip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; width: max-content; }

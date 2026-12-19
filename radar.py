@@ -252,3 +252,88 @@ def build_radar(games):
                   for side in ("me", "opp")},
         "stability": {"me": stability("me"), "opp": stability("opp")},
     }
+
+
+# ---------- 兩位棋手對比 ----------
+
+def build_compare(games_a, games_b):
+    """兩位棋手用同一個基準算分，才能放在同一張圖上比。
+
+    build_radar 的分數是和「自己的對手」比，不同程度的人都可能是 50，不能直接互比。
+    這裡的基準是兩人所有對局（含雙方對手）的平均，兩人的對局各占一半：
+    分數 = 100 × 基準 ÷（自己的數字 + 基準）。"""
+    sides = {"a": [g for g in games_a if g], "b": [g for g in games_b if g]}
+    rng = random.Random(7)
+    axes = []
+    for key, name, group, unit, need in AXES:
+        cols = ("timeLow", "timeNormal") if key == "time" else (key,)
+        scale = 100 if key in ("alertness", "calculation", "defence", "resistance") else 1
+        rows, enough, base = {}, {}, []
+        out = {"key": key, "name": name, "group": group, "unit": unit, "need": need,
+               "diff": None, "diffSpread": None, "better": None}
+        for s, games in sides.items():
+            pool = games if key in OPENING_AXES else [g for g in games if g["full"]]
+            rows[s] = [[v for c in cols for v in g["me"].get(c, (0, 0))] for g in pool]
+            used = sum(1 for r in rows[s] if r[1])
+            n = sum(r[1] for r in rows[s])
+            enough[s] = used >= MIN_GAMES and n >= need
+            out[s] = {"score": None, "spread": None, "value": None, "n": n, "games": used}
+            if enough[s]:
+                rates = []
+                for c in cols:
+                    (b1, n1), (b2, n2) = _totals(pool, "me", c), _totals(pool, "opp", c)
+                    rates.append((b1 + b2) / (n1 + n2) if n1 + n2 else 0)
+                base.append(rates)
+        base = [sum(r) / len(r) for r in zip(*base)]
+        samples = {}
+        if base and all(base):
+            base_value = base[0] / base[1] if len(base) == 2 else base[0]
+
+            def value(sample):
+                total = [sum(c) for c in zip(*sample)]
+                rates = [(total[2 * i] + PRIOR * r) / (total[2 * i + 1] + PRIOR) for i, r in enumerate(base)]
+                if len(rates) == 1:
+                    return rates[0]
+                return rates[0] / rates[1] if rates[1] else None
+
+            def score(v):
+                return 100 * base_value / (v + base_value)
+
+            for s in sides:
+                v = value(rows[s]) if enough[s] else None
+                if v is None:
+                    continue
+                boot = [value(rng.choices(rows[s], k=len(rows[s]))) for _ in range(300)]
+                samples[s] = [score(x) for x in boot if x is not None]
+                if len(samples[s]) < 240:
+                    continue
+                spread = _half_range(samples[s])
+                out[s].update(value=round(v * scale, 2), spread=round(spread, 1))
+                if spread <= MAX_SPREAD:
+                    out[s]["score"] = round(score(v), 1)
+        if out["a"]["score"] is not None and out["b"]["score"] is not None:
+            diff = out["a"]["score"] - out["b"]["score"]
+            spread = _half_range([x - y for x, y in zip(samples["a"], samples["b"])])
+            out["diff"], out["diffSpread"] = round(diff, 1), round(spread, 1)
+            # 同時比 10 項很容易誤報。把同一個人的棋隨機分兩半來比，1.5 倍每項約有 7% 誤報，所以用 2 倍
+            if abs(diff) > spread * 2:
+                out["better"] = "a" if diff > 0 else "b"
+        axes.append(out)
+
+    def mean(values):
+        values = [v for v in values if v is not None]
+        return round(sum(values) / len(values)) if values else None
+
+    return {"axes": axes, **{s: {
+        "games": len(games),
+        "fullGames": sum(g["full"] for g in games),
+        "missingGaps": sum(g["full"] and not g["hasGaps"] for g in games),
+        "elo": mean(g["myElo"] for g in games),
+        "oppElo": mean(g["oppElo"] for g in games),
+    } for s, games in sides.items()}}
+
+
+def _half_range(values):
+    """約 80% 區間的一半。"""
+    values = sorted(values)
+    return (values[int(len(values) * 0.9)] - values[int(len(values) * 0.1)]) / 2

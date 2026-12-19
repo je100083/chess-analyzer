@@ -11,7 +11,7 @@ import chess.pgn
 
 from errors import error_type, phase_of
 from opening_report import OPENING_PLIES, MoveHabits, build_opening_report
-from radar import build_radar, radar_game
+from radar import build_compare, build_radar, radar_game
 
 BAD = ("mistake", "blunder", "miss")
 PHASE_NAMES = {"opening": "開局", "middlegame": "中局", "endgame": "殘局"}
@@ -183,7 +183,7 @@ _stats_cache = {}  # 同一份紀錄不必每次重算（報告在批次分析�
 def cached_stats(rec, user):
     k = (rec["key"], rec["saved"], rec["depth"], len(rec["positions"]), user.lower())
     if k not in _stats_cache:
-        if len(_stats_cache) > 2000:
+        if len(_stats_cache) > 5000:
             _stats_cache.clear()
         _stats_cache[k] = game_stats(rec, user)
     return _stats_cache[k]
@@ -196,9 +196,8 @@ def cached_radar(rec, user):
     return _stats_cache[k]
 
 
-def build_report(full_records, opening_records, user, tc="all", limit=None):
-    """full_records 是整盤分析，opening_records 只分析了開局。
-    開局報告兩種都用（同一盤取較深的）；其他統計只用整盤分析。"""
+def pick_games(full_records, opening_records, user, tc="all", limit=None):
+    """挑出某位玩家最近的對局，回傳 (對局統計, 整盤紀錄, 每盤最深的紀錄)，後兩者以 key 查詢。"""
     full = {r["key"]: r for r in full_records}
     deepest = {r["key"]: r for r in opening_records}
     for key, r in full.items():
@@ -212,6 +211,13 @@ def build_report(full_records, opening_records, user, tc="all", limit=None):
     picked.sort(key=lambda g: (g["date"], g["time"]), reverse=True)
     if limit:
         picked = picked[:limit]
+    return picked, full, deepest
+
+
+def build_report(full_records, opening_records, user, tc="all", limit=None):
+    """full_records 是整盤分析，opening_records 只分析了開局。
+    開局報告兩種都用（同一盤取較深的）；其他統計只用整盤分析。"""
+    picked, full, deepest = pick_games(full_records, opening_records, user, tc, limit)
     opening = build_opening_report(picked)
     # 雷達圖多半需要整盤分析，所以有整盤紀錄就用整盤的
     radar = build_radar([cached_radar(full.get(g["key"], deepest[g["key"]]), user) for g in picked])
@@ -284,6 +290,31 @@ def build_report(full_records, opening_records, user, tc="all", limit=None):
         "recentGames": [{k: g[k] for k in ("key", "color", "opponent", "date", "timeClass", "result", "opening")}
                         | {"acc": round(g["acc"], 1) if g["acc"] is not None else None} for g in games[:50]],
     }
+
+
+def compare_players(full_records, opening_records, users, tc="all", limit=None):
+    """兩位棋手的雷達圖對比；users 是兩個帳號。"""
+    radars, info = [], []
+    for user in users:
+        def mine(recs):
+            return [r for r in recs if user.lower() in
+                    (str(r.get("white", "")).lower(), str(r.get("black", "")).lower())]
+
+        picked, full, deepest = pick_games(mine(full_records), mine(opening_records), user, tc, limit)
+        used = [full.get(g["key"], deepest[g["key"]]) for g in picked]
+        radars.append([cached_radar(r, user) for r in used])
+        depths = sorted(r["depth"] for r in used if r["key"] in full)
+        classes = defaultdict(int)
+        for g in picked:
+            classes[g["timeClass"]] += 1
+        # 用棋譜上的大小寫顯示名字
+        name = next((r[c] for r in used for c in ("white", "black") if r[c].lower() == user.lower()), user)
+        info.append({"user": name, "depth": depths[len(depths) // 2] if depths else None,
+                     "timeClasses": dict(classes)})
+    result = build_compare(*radars)
+    for side, extra in zip("ab", info):
+        result[side].update(extra)
+    return result
 
 
 def insights(overall, by_phase, by_color, tp, error_types, conv, n):
