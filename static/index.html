@@ -32,7 +32,7 @@
             <option value="daily">每日棋</option>
           </select>
         </label>
-        <label class="depth" title="可輸入 1–300；分析過的對局會自動跳過">最近 <input type="number" id="ccCount" value="20" min="1" max="300"> 盤</label>
+        <label class="depth" title="可輸入 1–500；分析過的對局會自動跳過">最近 <input type="number" id="ccCount" value="20" min="1" max="500"> 盤</label>
         <label title="只看開局比較快，也能算得比較深">範圍
           <select id="ccScope">
             <option value="opening" selected>只分析開局（前 12 回合）</option>
@@ -70,7 +70,7 @@
             <option value="all">全部</option>
           </select>
         </label>
-        <label class="depth" title="可輸入 1–300；分析過的對局會自動跳過">每人最近 <input type="number" id="cmpCount" value="50" min="1" max="300"> 盤</label>
+        <label class="depth" title="可輸入 1–500；分析過的對局會自動跳過">每人最近 <input type="number" id="cmpCount" value="50" min="1" max="500"> 盤</label>
         <span class="spacer"></span>
         <button id="cmpShowBtn" class="btn" title="只用已經分析過的對局，馬上看結果">只看結果</button>
         <button id="cmpStopBtn" class="btn" hidden>停止</button>

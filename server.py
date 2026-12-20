@@ -542,7 +542,7 @@ def user_result(code):
     return "loss"
 
 
-MAX_GAMES = 300  # 一次最多抓幾盤；改的話 static/chesscom.js 的 CC_MAX_GAMES 也要改
+MAX_GAMES = 500  # 一次最多抓幾盤；改的話 static/chesscom.js 的 CC_MAX_GAMES 也要改
 
 
 @app.get("/api/chesscom/games")

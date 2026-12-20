@@ -25,8 +25,8 @@ const ccDepths = { opening: 14, full: 12 }; // 兩種範圍各記各的深度
 $('#ccScope').addEventListener('change', () => { $('#ccDepth').value = ccDepths[$('#ccScope').value]; });
 $('#ccDepth').addEventListener('change', () => { ccDepths[$('#ccScope').value] = +$('#ccDepth').value || 12; });
 
-// 盤數可自行輸入，限制在 1–300；沒填或看不懂就用 20
-const CC_MAX_GAMES = 300;
+// 盤數可自行輸入，限制在 1–500；沒填或看不懂就用 20
+const CC_MAX_GAMES = 500;
 function gameCount(input, fallback) {
   const n = Math.round(+input.value);
   return n ? Math.max(1, Math.min(CC_MAX_GAMES, n)) : fallback;
