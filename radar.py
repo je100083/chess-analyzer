@@ -1,7 +1,7 @@
 """十維能力雷達圖：絕對分數，以 Chess.com 等級分為尺。
 
 每一維量一個「越低越好」的數字（平均損失或失誤率），和同一批對局裡的對手比，
-再用 calibration.py 的斜率（等級分每高 1000 分，失誤會少多少）換算成「相當於幾分的棋手」：
+再用 calibration.py 的曲線（等級分越高，失誤會少多少；快棋、閃電棋分開）換算成「相當於幾分的棋手」：
 分數 = 25 + 等級分 ÷ 40，也就是 1000 分的棋手 = 50、2000 分 = 75、3000 分 = 100。
 """
 import io
@@ -10,8 +10,8 @@ import math
 import chess
 import chess.pgn
 
-from calibration import SLOPES
-from errors import error_type, phase_of
+from calibration import KNEE, SLOPES, WITHIN
+from errors import error_type, phase_of, time_class_of
 
 AXES = [
     # key, 名稱, 分組, 單位說明, 最少樣本數
@@ -146,7 +146,7 @@ def radar_game(rec, user):
             return None
 
     return {"full": full, "hasGaps": all("gap" in p for p in positions),
-            "me": out["me"], "opp": out["opp"], "myElo": elo(me), "oppElo": elo(not me)}
+            "timeClass": time_class_of(tc), "me": out["me"], "opp": out["opp"], "myElo": elo(me), "oppElo": elo(not me)}
 
 
 def _totals(games, side, axis):
@@ -167,6 +167,22 @@ PRIOR = 5
 Z80 = 1.28
 
 
+def _curve(key, rows):
+    """這些對局適用的 (KNEE 以下的斜率, 以上的斜率, 相對誤差)。快棋和閃電棋分開校準；混在一起時依步數加權。"""
+    weights = {}
+    for r in rows:
+        # 子彈棋和每日棋沒有校準資料，用最接近的
+        group = "blitz" if r[6] in ("blitz", "bullet") else "rapid"
+        weights[group] = weights.get(group, 0) + r[1] + r[4]
+    total = sum(weights.values())
+    return tuple(sum(w * SLOPES[g][key][i] for g, w in weights.items()) / total for i in range(3))
+
+
+def _level(elo, curve):
+    """這個等級分的失誤量（取對數，以 KNEE 為 0）。"""
+    return (elo - KNEE) * curve[elo >= KNEE] / 1000
+
+
 def to_score(elo):
     return max(0.0, min(100.0, 25 + elo / 40))
 
@@ -174,34 +190,41 @@ def to_score(elo):
 def _rate_axis(games, key, need):
     """某位玩家在一維的等級分估計；games 是 radar_game() 的結果。
 
-    以對手的等級分當基準：等級分 = 對手的等級分 + 你比對手少失誤多少（用 SLOPES 換算）。
+    以對手的等級分當基準：等級分 = 對手的等級分 + 你比對手少失誤多少（用 calibration.py 的曲線換算）。
     不直接拿自己的失誤量去查表，因為同樣等級分，對局複雜時雙方失誤都會變多；
     時間制、分析深度和引擎設定也會影響。和同一批對局裡的對手比，這些會互相抵銷。"""
-    rows = [(*g["me"].get(key, (0, 0)), g["myElo"], *g["opp"].get(key, (0, 0)), g["oppElo"])
+    rows = [(*g["me"].get(key, (0, 0)), g["myElo"], *g["opp"].get(key, (0, 0)), g["oppElo"], g["timeClass"])
             for g in games if (key in g["me"] or key in g["opp"]) and g["myElo"] and g["oppElo"]]
     bad, n, opp_bad, opp_n = (sum(r[i] for r in rows) for i in (0, 1, 3, 4))
     out = {"games": len(rows), "n": min(n, opp_n), "need": need, "score": None, "spread": None, "elo": None,
-           "rating": None, "diff": None, "diffSd": None, "value": None, "expected": None}
+           "rating": None, "z": None, "value": None, "expected": None}
     if len(rows) < MIN_GAMES or min(n, opp_n) < need or not bad + opp_bad:
         return out
     mean = (bad + opp_bad) / (n + opp_n)
     mine, theirs = (bad + PRIOR * mean) / (n + PRIOR), (opp_bad + PRIOR * mean) / (opp_n + PRIOR)
     rating = sum(r[1] * r[2] for r in rows) / n
     opp_rating = sum(r[4] * r[5] for r in rows) / opp_n
-    slope, slope_sd = SLOPES[key]  # 負數：等級分越高失誤越少
-    better = 1000 * math.log(mine / theirs) / slope  # 失誤量相當於比對手高幾分
-    diff = opp_rating + better - rating
-    # 誤差：以盤為單位的變異（同一盤雙方的失誤會互相影響，要一起算），加上斜率的誤差
+    curve = _curve(key, rows)
+    start = _level(opp_rating, curve)
+    level = start + math.log(mine / theirs) / WITHIN[key]  # 失誤量相當於幾分的棋手（對數）
+    # 誤差：以盤為單位的變異（同一盤雙方的失誤會互相影響，要一起算），加上曲線本身的誤差
     var = sum(((r[0] - mine * r[1]) / (mine * n) - (r[3] - theirs * r[4]) / (theirs * opp_n)) ** 2 for r in rows)
-    sd = math.hypot(1000 * math.sqrt(var) / slope, better * slope_sd / slope)
-    weight = SKILL_SD ** 2 / (SKILL_SD ** 2 + sd ** 2)
-    expected = theirs * math.exp(slope * (rating - opp_rating) / 1000)  # 和你同分的棋手在這些對局裡的水準
+    var = max(var / WITHIN[key] ** 2 + ((level - start) * curve[2]) ** 2, 1e-4)
+    # 先假設單項能力在自己的等級分附近，再用資料修正（貝氏估計）；曲線有轉折，所以逐點加總
+    logs = [(rating + d, -d * d / (2 * SKILL_SD ** 2) - (_level(rating + d, curve) - level) ** 2 / (2 * var))
+            for d in range(-5 * SKILL_SD, 5 * SKILL_SD + 1, 20)]
+    top = max(w for _, w in logs)
+    points = [(e, math.exp(w - top)) for e, w in logs]
+    total = sum(w for _, w in points)
+    elo = sum(e * w for e, w in points) / total
+    sd = math.sqrt(sum((e - elo) ** 2 * w for e, w in points) / total)
+    expected = theirs * math.exp(WITHIN[key] * (_level(rating, curve) - start))  # 和你同分的棋手在這些對局裡的水準
     scale = 100 if key in RATE_AXES else 1
     out.update(value=round(scale * mine, 2), expected=round(scale * expected, 2), rating=round(rating))
-    out["spread"] = round(Z80 * math.sqrt(weight) * sd / 40, 1)
-    if weight >= MIN_WEIGHT:
-        elo = rating + weight * diff
-        out.update(elo=round(elo), score=round(to_score(elo), 1), diff=round(diff), diffSd=round(sd))
+    out["spread"] = round(Z80 * sd / 40, 1)
+    if sd ** 2 <= (1 - MIN_WEIGHT) * SKILL_SD ** 2:
+        out.update(elo=round(elo), score=round(to_score(elo), 1),
+                   z=round((_level(rating, curve) - level) / math.sqrt(var), 2))
     return out
 
 
@@ -227,9 +250,9 @@ def build_radar(games):
     axes = []
     for axis, result in zip(AXES, _rate_axes(games)):
         # 單項明顯高於或低於自己的等級分（同時看 10 項很容易誤報，用約 98% 的標準）
-        clear = result["score"] is not None and abs(result["diff"]) > 2.3 * result["diffSd"]
+        clear = result["score"] is not None and abs(result["z"]) > 2.3
         axes.append(_labels(axis) | result | {
-            "level": ("strong" if result["diff"] > 0 else "weak") if clear else None})
+            "level": ("strong" if result["z"] > 0 else "weak") if clear else None})
 
     def mean(values):
         values = [v for v in values if v is not None]
