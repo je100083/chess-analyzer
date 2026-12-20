@@ -21,7 +21,7 @@ import chess.engine
 import chess.pgn
 from flask import Flask, Response, jsonify, request
 
-from report import OPENING_PLIES, build_report, compare_players
+from report import OPENING_PLIES, SHORT_PLIES, build_report, compare_players
 
 BASE = Path(__file__).resolve().parent
 ENGINE_PATH = os.environ.get(
@@ -563,7 +563,11 @@ def api_chesscom_games():
                     continue
                 if tc != "all" and g.get("time_class") != tc:
                     continue
-                picked.append(g)
+                game = chess.pgn.read_game(io.StringIO(g["pgn"]))
+                plies = sum(1 for _ in game.mainline_moves()) if game else 0
+                if plies <= SHORT_PLIES:  # 太短的不算在盤數裡，往前遞補
+                    continue
+                picked.append((g, game, plies))
                 if len(picked) >= count:
                     break
             if len(picked) >= count:
@@ -574,10 +578,7 @@ def api_chesscom_games():
         return jsonify({"error": str(e)}), 502
 
     out = []
-    for g in picked:
-        game = chess.pgn.read_game(io.StringIO(g["pgn"]))
-        if game is None:
-            continue
+    for g, game, plies in picked:
         mine = "white" if g["white"]["username"].lower() == user else "black"
         opp = g["black" if mine == "white" else "white"]
         key = game_key(game)
@@ -593,7 +594,7 @@ def api_chesscom_games():
             "opponent": opp["username"],
             "oppRating": opp.get("rating"),
             "opening": (g.get("eco") or "").rsplit("/", 1)[-1].replace("-", " "),
-            "plies": sum(1 for _ in game.mainline_moves()),
+            "plies": plies,
             "cached": rec["depth"] if rec else None,
             "cachedOpening": best_opening_depth(key),
             "pgn": g["pgn"],

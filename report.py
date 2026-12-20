@@ -191,6 +191,9 @@ def header_info(rec):
     return _header_cache[rec["key"]]
 
 
+SHORT_PLIES = 10  # 雙方合計走不到幾步就結束的棋（開局就同意和棋、走錯馬上認輸）沒有參考價值
+
+
 def pick_games(full_records, opening_records, user, tc="all", limit=None):
     """挑出某位玩家最近的對局，回傳 (對局統計, 整盤紀錄, 每盤最深的紀錄)，後兩者以 key 查詢。"""
     full = {r["key"]: r for r in full_records}
@@ -199,7 +202,7 @@ def pick_games(full_records, opening_records, user, tc="all", limit=None):
         if key not in deepest or r["depth"] >= deepest[key]["depth"]:
             deepest[key] = r
     # 統計一盤要幾十毫秒，所以先用標頭依日期排好，只統計用得到的
-    heads = [(header_info(r), r) for r in deepest.values()]
+    heads = [(header_info(r), r) for r in deepest.values() if len(r["positions"]) - 1 > SHORT_PLIES]
     heads = [x for x in heads if tc == "all" or x[0][1] == tc]
     heads.sort(key=lambda x: x[0][0], reverse=True)
     picked = []

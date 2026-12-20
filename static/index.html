@@ -54,7 +54,7 @@
         <summary>抓到的對局<span id="ccListCount" class="muted"></span></summary>
         <div id="ccList"></div>
       </details>
-      <div class="muted cc-note">棋譜透過 Chess.com 公開 API 抓取，不需要登入；分析在背景進行，關掉網頁也會繼續。分析過的對局會跳過。</div>
+      <div class="muted cc-note">棋譜透過 Chess.com 公開 API 抓取，不需要登入；分析在背景進行，關掉網頁也會繼續。分析過的對局會跳過；雙方合計 10 步以下的對局不列入，會往前遞補。</div>
     </div>
 
     <div id="tabCompare" class="tab-body" hidden>
@@ -81,7 +81,7 @@
         <span id="cmpProgressText" class="muted"></span>
       </div>
       <div id="cmpError" class="error" hidden></div>
-      <div class="muted cc-note">兩人都用整盤分析、深度 12，一盤約 10 多秒；分析過的對局會跳過，關掉網頁也會繼續。建議每人 50 盤以上。</div>
+      <div class="muted cc-note">兩人都用整盤分析、深度 12，一盤約 10 多秒；分析過的對局會跳過，關掉網頁也會繼續；雙方合計 10 步以下的對局不列入。建議每人 50 盤以上。</div>
     </div>
 
     <div id="tabPgn" class="tab-body">
