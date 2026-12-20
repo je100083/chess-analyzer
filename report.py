@@ -9,7 +9,7 @@ from collections import defaultdict
 import chess
 import chess.pgn
 
-from errors import error_type, phase_of
+from errors import error_type, phase_of, time_class_of
 from opening_report import OPENING_PLIES, MoveHabits, build_opening_report
 from radar import build_compare, build_radar, radar_game
 
@@ -32,23 +32,6 @@ TYPE_ADVICE = {
     "missed_tactic": "多做戰術題。每步先找「將軍、吃子、威脅」三種強制著法，特別是在對手剛走錯之後。",
     "positional": "這類失誤不是看漏，而是計畫或判斷錯誤；可以多看有講解的大師對局，學習兵型與子力配置。",
 }
-
-
-def time_class_of(tc):
-    if not tc or tc == "-":
-        return "unknown"
-    if "/" in tc:
-        return "daily"
-    base, _, inc = tc.partition("+")
-    try:
-        est = int(base) + 40 * int(inc or 0)
-    except ValueError:
-        return "unknown"
-    if est < 180:
-        return "bullet"
-    if est < 600:
-        return "blitz"
-    return "rapid"
 
 
 def sustained(values, test):
@@ -196,6 +179,18 @@ def cached_radar(rec, user):
     return _stats_cache[k]
 
 
+_header_cache = {}
+
+
+def header_info(rec):
+    """((日期, 時間), 時間制)，只讀標頭。"""
+    if rec["key"] not in _header_cache:
+        h = chess.pgn.read_headers(io.StringIO(rec["pgn"])) or {}
+        _header_cache[rec["key"]] = ((h.get("UTCDate") or h.get("Date", ""), h.get("UTCTime", "")),
+                                     time_class_of(h.get("TimeControl", "")))
+    return _header_cache[rec["key"]]
+
+
 def pick_games(full_records, opening_records, user, tc="all", limit=None):
     """挑出某位玩家最近的對局，回傳 (對局統計, 整盤紀錄, 每盤最深的紀錄)，後兩者以 key 查詢。"""
     full = {r["key"]: r for r in full_records}
@@ -203,14 +198,17 @@ def pick_games(full_records, opening_records, user, tc="all", limit=None):
     for key, r in full.items():
         if key not in deepest or r["depth"] >= deepest[key]["depth"]:
             deepest[key] = r
+    # 統計一盤要幾十毫秒，所以先用標頭依日期排好，只統計用得到的
+    heads = [(header_info(r), r) for r in deepest.values()]
+    heads = [x for x in heads if tc == "all" or x[0][1] == tc]
+    heads.sort(key=lambda x: x[0][0], reverse=True)
     picked = []
-    for key, r in deepest.items():
+    for _, r in heads:
+        if limit and len(picked) >= limit:
+            break
         g = cached_stats(r, user)
-        if g and g["moves"] and (tc == "all" or g["timeClass"] == tc):
+        if g and g["moves"]:
             picked.append(g)
-    picked.sort(key=lambda g: (g["date"], g["time"]), reverse=True)
-    if limit:
-        picked = picked[:limit]
     return picked, full, deepest
 
 

@@ -62,3 +62,20 @@ def error_type(cls, before, after, pos_before, pos_after, color):
     if cls == "miss" or pv_swing(before, pos_before.get("pv"), color) >= 2:
         return "missed_tactic"
     return "positional"
+
+
+def time_class_of(tc):
+    if not tc or tc == "-":
+        return "unknown"
+    if "/" in tc:
+        return "daily"
+    base, _, inc = tc.partition("+")
+    try:
+        est = int(base) + 40 * int(inc or 0)
+    except ValueError:
+        return "unknown"
+    if est < 180:
+        return "bullet"
+    if est < 600:
+        return "blitz"
+    return "rapid"

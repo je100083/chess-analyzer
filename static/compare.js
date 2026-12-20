@@ -46,6 +46,7 @@ async function loadCompare(p) {
   if (r.status === 404) throw new Error('伺服器還是舊版，請關掉 start.bat 的視窗後重新啟動。');
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || '無法產生對比');
+  if (d.axes[0].a.elo === undefined) throw new Error('伺服器還是舊版，請關掉 start.bat 的視窗後重新啟動。');
   cmp.result = d;
   cmp.params = p;
   const panel = $('#comparePanel');
@@ -128,7 +129,7 @@ function pollCompare(p) {
 function compareSvg(d) {
   const { axes } = d;
   const n = axes.length;
-  let g = radarGrid(axes);
+  let g = radarGrid(axes, null);
   const pts = {};
   for (const s of ['a', 'b']) {
     pts[s] = axes.map((x, i) => (x[s].score === null ? null : radarPoint(i, n, x[s].score)));
@@ -161,7 +162,7 @@ function compareSvg(d) {
 }
 
 function cmpLack(v, need) {
-  if (v.spread !== null) return `誤差太大（±${Math.round(v.spread)}）`;
+  if (v.spread !== null) return '誤差太大，需要更多盤';
   return v.n < need ? `${v.n} / ${need} 次` : `只有 ${v.games} 盤`;
 }
 
@@ -198,7 +199,7 @@ function compareHtml(d, p) {
     const title = x.group === group ? '' : `<tr class="rd-group"><th>${x.group}</th><th><span class="cmp-mark a"></span>${name.a}</th><th><span class="cmp-mark b"></span>${name.b}</th><th>較好</th></tr>`;
     group = x.group;
     const cell = (v) => (v.score === null ? `<span class="muted">資料不足</span><div class="muted rd-unit">${cmpLack(v, x.need)}</div>`
-      : `<b>${Math.round(v.score)}</b> <span class="muted">±${Math.round(v.spread)}</span><div class="muted rd-unit">${v.value}${radarUnit(x.key)}</div>`);
+      : `<b>${Math.round(v.score)}</b> <span class="muted">±${Math.round(v.spread)}</span><div class="muted rd-unit">約 ${Math.round(v.elo / 10) * 10} 分棋手</div>`);
     const verdict = x.diff === null ? '–' : x.better ? `<span class="cmp-mark ${x.better}"></span>${name[x.better]}` : '<span class="muted">差不多</span>';
     return `${title}<tr><td>${esc(x.name)}<div class="muted rd-unit">${esc(x.unit)}</div></td><td>${cell(x.a)}</td><td>${cell(x.b)}</td><td>${verdict}</td></tr>`;
   }).join('');
@@ -206,11 +207,11 @@ function compareHtml(d, p) {
   return `<div class="card">${head}
     <div class="rd-wrap">
       <div class="rd-chart">${compareSvg(d)}<div class="rd-tip" hidden></div>
-        <div class="muted rep-foot">粗虛線 = 50 分，代表這些對局裡所有人（含雙方對手）的平均，越往外越好。圓心是 0 分、最外圈是 100 分；75 分表示失誤只有平均的三分之一，25 分是平均的 3 倍。</div></div>
+        <div class="muted rep-foot">越往外越好。${RADAR_SCALE}。</div></div>
       <div class="rd-side">
         ${lines.length ? `<div class="rd-lines">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
         <table class="rep-table cmp-table">${rows}</table>
-        <div class="muted rep-foot">分數下面的小字是原始數字，越低越好。兩人用同一個基準算分，所以會和「能力雷達圖」的分數不同（那張是和自己的對手比）。「差不多」表示差距不夠大，可能只是誤差。</div>
+        <div class="muted rep-foot">分數是拿每位棋手和自己的對手比，再用對手的等級分換算，所以對局難度不同也能互比。等級分以 Chess.com 該時間制為準；資料越少的項目，分數會越靠近那位棋手的等級分。「差不多」表示差距不夠大，可能只是誤差。</div>
       </div>
     </div>
     ${notes.map((t) => `<div class="muted rep-foot">${t}</div>`).join('')}
@@ -223,7 +224,7 @@ function compareTip(el) {
   if (!el) { tip.hidden = true; return; }
   const d = cmp.result;
   const x = d.axes[+el.dataset.axis];
-  const line = (s) => `${s === 'a' ? '●' : '■'} ${d[s].user}：${x[s].score === null ? '資料不足' : `${Math.round(x[s].score)} 分 ±${Math.round(x[s].spread)}（${x[s].value}${radarUnit(x.key)}）`}`;
+  const line = (s) => `${s === 'a' ? '●' : '■'} ${d[s].user}：${x[s].score === null ? '資料不足' : `${Math.round(x[s].score)} 分 ±${Math.round(x[s].spread)}（約 ${Math.round(x[s].elo / 10) * 10} 分棋手）`}`;
   showRadarTip(tip, el, [['rd-tip-v', x.name], ['', line('a')], ['', line('b')],
     ['muted', x.diff === null ? '無法比較' : x.better ? `${d[x.better].user} 明顯較好` : '差距在誤差範圍內']]);
 }

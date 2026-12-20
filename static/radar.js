@@ -17,12 +17,11 @@ const RADAR_ADVICE = {
 };
 
 function radarLack(a) {
-  if (a.spread !== null) return `誤差太大（±${Math.round(a.spread)}）`;
-  if (Math.min(a.n, a.nOpp) < a.need) return `${Math.min(a.n, a.nOpp)} / ${a.need} 次`;
-  return `只有 ${a.games} 盤`;
+  if (a.spread !== null) return '誤差太大，需要更多盤';
+  return a.n < a.need ? `${a.n} / ${a.need} 次` : `只有 ${a.games} 盤`;
 }
 
-const radarUnit = (key) => (key === 'time' ? ' 倍' : '%');
+const RADAR_SCALE = '1000 分的棋手是 50 分，2000 分是 75 分，3000 分是 100 分';
 
 function radarPoint(i, n, score) {
   const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
@@ -32,17 +31,17 @@ function radarPoint(i, n, score) {
 }
 const xy = (p) => p.map((v) => v.toFixed(1)).join(',');
 
-/** 底圖：同心圈、軸線、50 分基準線和刻度數字 */
-function radarGrid(axes) {
+/** 底圖：同心圈和軸線；base 是粗虛線的分數（自己的等級分），沒有就不畫 */
+function radarGrid(axes, base) {
   const n = axes.length;
   const c = RADAR.size / 2;
   const ring = (s) => axes.map((_, i) => xy(radarPoint(i, n, s))).join(' ');
-  let g = [25, 75, 100].map((s) => `<polygon class="rd-ring" points="${ring(s)}"/>`).join('');
+  let g = [25, 50, 75, 100].map((s) => `<polygon class="rd-ring" points="${ring(s)}"/>`).join('');
   g += axes.map((_, i) => {
     const [x, y] = radarPoint(i, n, RADAR.max);
     return `<line class="rd-ring" x1="${c}" y1="${c}" x2="${x}" y2="${y}"/>`;
   }).join('');
-  g += `<polygon class="rd-base" points="${ring(50)}"/>`;
+  if (base) g += `<polygon class="rd-base" points="${ring(base)}"/>`;
   return g;
 }
 
@@ -67,10 +66,10 @@ function radarLabelAt(i, n) {
   };
 }
 
-function radarSvg(axes) {
+function radarSvg(axes, base) {
   const n = axes.length;
   const c = RADAR.size / 2;
-  let g = radarGrid(axes);
+  let g = radarGrid(axes, base);
 
   // 外圈的分組色弧
   const arc = (from, to, group) => {
@@ -118,23 +117,23 @@ function radarSvg(axes) {
 function radarHtml(rd) {
   if (!rd || !rd.games) return '';
   const known = rd.axes.filter((a) => a.score !== null);
-  // 誤差範圍約是 80% 區間；同時看 10 項容易誤報，所以放寬 1.5 倍（約 95%）才說是強項或弱項
-  const clear = known.filter((a) => Math.abs(a.score - 50) > a.spread * 1.5).sort((a, b) => a.score - b.score);
-  const weak = clear.filter((a) => a.score < 50).slice(0, 2);
-  const strong = clear.filter((a) => a.score > 50).slice(-2).reverse();
+  // level 由伺服器判斷：和自己的等級分相比，差距明確大於誤差才算
+  const gap = (a) => Math.abs(a.elo - a.rating);
+  const weak = known.filter((a) => a.level === 'weak').sort((a, b) => gap(b) - gap(a)).slice(0, 3);
+  const strong = known.filter((a) => a.level === 'strong').sort((a, b) => gap(b) - gap(a)).slice(0, 3);
   const names = (list) => list.map((a) => `<b>${esc(a.name)}</b>（${Math.round(a.score)}）`).join('、');
   const lines = [];
-  if (strong.length) lines.push(`比對手好：${names(strong)}`);
+  if (strong.length) lines.push(`高於自己的等級分：${names(strong)}`);
   if (weak.length) {
-    lines.push(`不如對手：${names(weak)}`);
+    lines.push(`低於自己的等級分：${names(weak)}`);
     lines.push(`<span class="muted">${esc(weak[0].name)}：${esc(RADAR_ADVICE[weak[0].key])}</span>`);
   }
-  if (!clear.length && known.length) lines.push('目前各項和對手的差距都不夠明確，還不能說是強項或弱項。');
+  if (!weak.length && !strong.length && known.length) lines.push('目前各項和你的等級分都差不多，還不能說是強項或弱項。');
 
   const missing = rd.axes.length - known.length;
   const notes = [];
   if (missing) {
-    notes.push(`有 ${missing} 項資料不足。除了開局兩項，其他都需要整盤分析，目前有 ${rd.fullGames} 盤；把「範圍」改成「整盤」再分析，建議累積到 50 盤以上。`);
+    notes.push(`有 ${missing} 項資料不足。除了開局兩項，其他都需要整盤分析，目前有 ${rd.fullGames} 盤；把「範圍」改成「整盤」再分析，建議累積到 50 盤以上；「劣勢抵抗」和「時間管理」需要更多。`);
   }
   if (rd.missingGaps) {
     notes.push(`有 ${rd.missingGaps} 盤是舊版的整盤分析，缺少「戰術計算」和「局面理解」的資料；範圍選「整盤」、深度不高於當時的設定，再按一次「抓棋譜並分析」就會快速補算。`);
@@ -142,12 +141,12 @@ function radarHtml(rd) {
 
   let group = '';
   const rows = rd.axes.map((a) => {
-    const head = a.group === group ? '' : `<tr class="rd-group"><th><span class="rd-key" style="background:var(--rd-${RADAR_GROUPS[a.group]})"></span>${a.group}</th><th>你</th><th>對手</th><th>分數</th></tr>`;
+    const head = a.group === group ? '' : `<tr class="rd-group"><th><span class="rd-key" style="background:var(--rd-${RADAR_GROUPS[a.group]})"></span>${a.group}</th><th>你</th><th>同分棋手</th><th>分數</th></tr>`;
     group = a.group;
-    const val = (v) => (v === null ? '–' : `${v}${radarUnit(a.key)}`);
+    const val = (v) => (v === null ? '–' : `${v}%`);
     return `${head}<tr><td>${esc(a.name)}<div class="muted rd-unit">${esc(a.unit)}</div></td>
-      <td>${val(a.mine)}</td><td>${val(a.theirs)}</td>
-      <td class="nowrap">${a.score === null ? `<span class="muted">資料不足</span><div class="muted rd-unit">${radarLack(a)}</div>` : `<b>${Math.round(a.score)}</b> <span class="muted">±${Math.round(a.spread)}</span>`}</td></tr>`;
+      <td>${val(a.value)}</td><td>${val(a.expected)}</td>
+      <td class="nowrap">${a.score === null ? `<span class="muted">資料不足</span><div class="muted rd-unit">${radarLack(a)}</div>` : `<b>${Math.round(a.score)}</b> <span class="muted">±${Math.round(a.spread)}</span><div class="muted rd-unit">約 ${Math.round(a.elo / 10) * 10} 分棋手</div>`}</td></tr>`;
   }).join('');
 
   const sharp = rd.sharp;
@@ -162,12 +161,12 @@ function radarHtml(rd) {
   return `<div class="card">
     <div class="rep-head"><h2>能力雷達圖</h2><span class="muted">${rd.games} 盤，其中 ${rd.fullGames} 盤整盤分析${elo}</span></div>
     <div class="rd-wrap">
-      <div class="rd-chart">${radarSvg(rd.axes)}<div class="rd-tip" hidden></div>
-        <div class="muted rep-foot">粗虛線 = 50 分，和對手一樣，越往外越好。圓心是 0 分、最外圈是 100 分；75 分表示失誤只有對手的三分之一，25 分是對手的 3 倍。細線是誤差範圍。</div></div>
+      <div class="rd-chart">${radarSvg(rd.axes, rd.myScore)}<div class="rd-tip" hidden></div>
+        <div class="muted rep-foot">${RADAR_SCALE}。粗虛線是你的平均等級分${rd.myScore === null ? '' : `（${Math.round(rd.myScore)} 分）`}：在外側表示這項比你的等級分強，在內側表示較弱。細線是誤差範圍。</div></div>
       <div class="rd-side">
         ${lines.length ? `<div class="rd-lines">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
         <table class="rep-table">${rows}</table>
-        <div class="muted rep-foot">「你」和「對手」的數字都是越低越好。分數 = 對手 ÷（你＋對手）：67 分表示你的失誤只有對手的一半。</div>
+        <div class="muted rep-foot">「你」和「同分棋手」（和你等級分相同的人通常的水準）的數字都是越低越好。等級分以 Chess.com 該時間制為準；資料越少的項目，分數會越靠近你的等級分。</div>
       </div>
     </div>
     ${extra}
@@ -184,7 +183,8 @@ function radarTip(el) {
   showRadarTip(tip, el, [
     ['rd-tip-v', `${Math.round(a.score)} 分 ±${Math.round(a.spread)}`],
     ['', a.name],
-    ['muted', `你 ${a.mine}${radarUnit(a.key)} · 對手 ${a.theirs}${radarUnit(a.key)}`],
+    ['', `約 ${Math.round(a.elo / 10) * 10} 分棋手的水準`],
+    ['muted', `你 ${a.value}% · 同分棋手 ${a.expected}%`],
     ['muted', `${a.games} 盤，你有 ${a.n} 次`],
   ]);
 }

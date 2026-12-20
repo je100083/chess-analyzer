@@ -203,7 +203,7 @@ async function loadReport({ quiet = false } = {}) {
     const r = await fetch(`/api/report?user=${encodeURIComponent(p.user)}&tc=${p.tc}&limit=${p.count}`);
     const rep = await r.json();
     if (!r.ok) throw new Error(rep.error || '無法產生報告');
-    if (!rep.opening) throw new Error('伺服器還是舊版，請關掉 start.bat 的視窗後重新啟動。');
+    if (!rep.opening || rep.radar.axes[0].elo === undefined) throw new Error('伺服器還是舊版，請關掉 start.bat 的視窗後重新啟動。');
     cc.report = rep;
     cc.reportParams = p;
     renderReport(rep, p);
