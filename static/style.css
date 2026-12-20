@@ -441,6 +441,21 @@ details.card > summary { cursor: pointer; }
 .rd-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
 .rd-unit { font-size: 12px; }
 .rd-extra { margin-top: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.ov { display: grid; grid-template-columns: minmax(170px, auto) minmax(0, 1fr); gap: 8px 28px; align-items: center; background: var(--bg); border-radius: 8px; padding: 12px 16px; margin-bottom: 18px; }
+.ov-main .tile-v { white-space: nowrap; }
+.ov-none { font-size: 18px; }
+.ov-side .rep-foot { margin-top: 4px; }
+.ov-bar { position: relative; height: 54px; margin: 0 34px 6px; font-size: 12px; }
+.ov-bar span { position: absolute; }
+.ov-track { left: -34px; right: -34px; top: 25px; height: 2px; background: var(--border); }
+.ov-range { top: 21px; height: 10px; border-radius: 4px; background: var(--accent); opacity: .3; }
+.ov-dot { top: 20px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); box-sizing: border-box; }
+.ov-tick { top: 17px; width: 2px; height: 18px; margin-left: -1px; background: var(--text); }
+.ov-up, .ov-down { transform: translateX(-50%); white-space: nowrap; line-height: 16px; }
+.ov-up { top: 0; font-weight: 700; }
+.ov-down { top: 37px; }
+.cmp-player b.ov-cmp { font-size: inherit; }
+@media (max-width: 640px) { .ov { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) { .rd-wrap { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- 棋手對比 ---------- */

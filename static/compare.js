@@ -169,8 +169,10 @@ function cmpLack(v, need) {
 function compareHtml(d, p) {
   const name = { a: esc(d.a.user), b: esc(d.b.user) };
   const tcText = p.tc === 'all' ? '全部時間制' : TC_LABEL[p.tc];
+  const overall = (o) => (!o ? '' : o.elo === null ? '<div class="muted">整體水準推估：資料不足</div>'
+    : `<div>整體水準推估 <b class="ov-cmp">${o.low}～${o.high}</b> <span class="muted">（約 ${o.elo}）</span></div>`);
   const player = (s) => `<div class="cmp-player"><span class="cmp-mark ${s}"></span><b>${name[s]}</b>
-    <div class="muted">${d[s].games} 盤，其中 ${d[s].fullGames} 盤整盤分析${d[s].elo ? `<br>平均等級分 ${d[s].elo}，對手 ${d[s].oppElo ?? '?'}` : ''}</div></div>`;
+    <div class="muted">${d[s].games} 盤，其中 ${d[s].fullGames} 盤整盤分析${d[s].elo ? `<br>平均等級分 ${d[s].elo}，對手 ${d[s].oppElo ?? '?'}` : ''}</div>${overall(d[s].overall)}</div>`;
   const head = `<div class="rep-head"><h2>棋手對比</h2><span class="muted">${tcText} · 每人最近 ${p.count} 盤內</span></div>
     <div class="cmp-legend">${player('a')}${player('b')}</div>`;
   const empty = ['a', 'b'].filter((s) => !d[s].games);
@@ -181,6 +183,7 @@ function compareHtml(d, p) {
   const both = d.axes.filter((x) => x.diff !== null);
   const wins = (s) => both.filter((x) => x.better === s).sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff)).map((x) => `<b>${esc(x.name)}</b>`).join('、');
   const lines = ['a', 'b'].filter((s) => wins(s)).map((s) => `<span class="cmp-mark ${s}"></span>${name[s]} 明顯較好：${wins(s)}`);
+  if (d.overallBetter) lines.unshift(`<span class="cmp-mark ${d.overallBetter}"></span>整體水準：${name[d.overallBetter]} 明顯較高`);
   if (!lines.length && both.length) lines.push('目前各項的差距都在誤差範圍內，還不能說誰比較強。');
 
   const notes = [];
@@ -211,7 +214,7 @@ function compareHtml(d, p) {
       <div class="rd-side">
         ${lines.length ? `<div class="rd-lines">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
         <table class="rep-table cmp-table">${rows}</table>
-        <div class="muted rep-foot">分數是拿每位棋手和自己的對手比，再用對手的等級分換算，所以對局難度不同也能互比。等級分以 Chess.com 該時間制為準；資料越少的項目，分數會越靠近那位棋手的等級分。「差不多」表示差距不夠大，可能只是誤差。</div>
+        <div class="muted rep-foot">分數是拿每位棋手和自己的對手比，再用對手的等級分換算，所以對局難度不同也能互比。等級分以 Chess.com 該時間制為準；資料越少的項目，分數會越靠近那位棋手的等級分。「差不多」表示差距不夠大，可能只是誤差。整體水準推估是拿自己和對手的失誤量比較，不看輸贏，也沒有參考自己的等級分；實際水準約有八成機率在區間內。</div>
       </div>
     </div>
     ${notes.map((t) => `<div class="muted rep-foot">${t}</div>`).join('')}

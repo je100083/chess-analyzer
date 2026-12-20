@@ -10,7 +10,7 @@ import math
 import chess
 import chess.pgn
 
-from calibration import KNEE, SLOPES, WITHIN
+from calibration import KNEE, SLOPES, STYLE_SD, WITHIN
 from errors import error_type, phase_of, time_class_of
 
 AXES = [
@@ -136,6 +136,8 @@ def radar_game(rec, user):
             if gap is not None:
                 add(side, "sharp" if gap >= 10 else "calm", 1 if bad_move else 0)
             add(side, "acc", judge["acc"])
+            if 5 <= wp <= 95:
+                add(side, "overall", _loss(m))
         last = m
         last_capture = capture
 
@@ -164,6 +166,8 @@ def _totals(games, side, axis):
 SKILL_SD = 300    # 同一個人的單項能力和整體等級分通常差這麼多（標準差）；資料少時靠它往等級分收斂
 MIN_WEIGHT = 0.15  # 資料的份量低於這個比例，分數幾乎只是在重複等級分，當作資料不足
 PRIOR = 5
+OVERALL_MOVES = 200  # 整體水準至少要這麼多步
+OVERALL_WIDTH = 800  # 區間比這個寬就沒有意義，當作資料不足
 Z80 = 1.28
 
 
@@ -183,12 +187,17 @@ def _level(elo, curve):
     return (elo - KNEE) * curve[elo >= KNEE] / 1000
 
 
+def _elo_at(level, curve):
+    """_level 的反函數。"""
+    return KNEE + 1000 * level / curve[level <= 0]
+
+
 def to_score(elo):
     return max(0.0, min(100.0, 25 + elo / 40))
 
 
-def _rate_axis(games, key, need):
-    """某位玩家在一維的等級分估計；games 是 radar_game() 的結果。
+def _measure(games, key, need):
+    """某位玩家的失誤量相當於幾分的棋手；games 是 radar_game() 的結果，資料不足時沒有 level。
 
     以對手的等級分當基準：等級分 = 對手的等級分 + 你比對手少失誤多少（用 calibration.py 的曲線換算）。
     不直接拿自己的失誤量去查表，因為同樣等級分，對局複雜時雙方失誤都會變多；
@@ -196,8 +205,7 @@ def _rate_axis(games, key, need):
     rows = [(*g["me"].get(key, (0, 0)), g["myElo"], *g["opp"].get(key, (0, 0)), g["oppElo"], g["timeClass"])
             for g in games if (key in g["me"] or key in g["opp"]) and g["myElo"] and g["oppElo"]]
     bad, n, opp_bad, opp_n = (sum(r[i] for r in rows) for i in (0, 1, 3, 4))
-    out = {"games": len(rows), "n": min(n, opp_n), "need": need, "score": None, "spread": None, "elo": None,
-           "rating": None, "z": None, "value": None, "expected": None}
+    out = {"games": len(rows), "n": min(n, opp_n)}
     if len(rows) < MIN_GAMES or min(n, opp_n) < need or not bad + opp_bad:
         return out
     mean = (bad + opp_bad) / (n + opp_n)
@@ -210,6 +218,18 @@ def _rate_axis(games, key, need):
     # 誤差：以盤為單位的變異（同一盤雙方的失誤會互相影響，要一起算），加上曲線本身的誤差
     var = sum(((r[0] - mine * r[1]) / (mine * n) - (r[3] - theirs * r[4]) / (theirs * opp_n)) ** 2 for r in rows)
     var = max(var / WITHIN[key] ** 2 + ((level - start) * curve[2]) ** 2, 1e-4)
+    expected = theirs * math.exp(WITHIN[key] * (_level(rating, curve) - start))  # 和你同分的棋手在這些對局裡的水準
+    return out | {"level": level, "var": var, "curve": curve, "rating": rating, "value": mine, "expected": expected}
+
+
+def _rate_axis(games, key, need):
+    """一維的分數：在自己的等級分附近修正，資料越少越靠近等級分。"""
+    m = _measure(games, key, need)
+    out = {"games": m["games"], "n": m["n"], "need": need, "score": None, "spread": None, "elo": None,
+           "rating": None, "z": None, "value": None, "expected": None}
+    if "level" not in m:
+        return out
+    level, var, curve, rating = m["level"], m["var"], m["curve"], m["rating"]
     # 先假設單項能力在自己的等級分附近，再用資料修正（貝氏估計）；曲線有轉折，所以逐點加總
     logs = [(rating + d, -d * d / (2 * SKILL_SD ** 2) - (_level(rating + d, curve) - level) ** 2 / (2 * var))
             for d in range(-5 * SKILL_SD, 5 * SKILL_SD + 1, 20)]
@@ -218,14 +238,36 @@ def _rate_axis(games, key, need):
     total = sum(w for _, w in points)
     elo = sum(e * w for e, w in points) / total
     sd = math.sqrt(sum((e - elo) ** 2 * w for e, w in points) / total)
-    expected = theirs * math.exp(WITHIN[key] * (_level(rating, curve) - start))  # 和你同分的棋手在這些對局裡的水準
     scale = 100 if key in RATE_AXES else 1
-    out.update(value=round(scale * mine, 2), expected=round(scale * expected, 2), rating=round(rating))
+    out.update(value=round(scale * m["value"], 2), expected=round(scale * m["expected"], 2), rating=round(rating))
     out["spread"] = round(Z80 * sd / 40, 1)
     if sd ** 2 <= (1 - MIN_WEIGHT) * SKILL_SD ** 2:
         out.update(elo=round(elo), score=round(to_score(elo), 1),
                    z=round((_level(rating, curve) - level) / math.sqrt(var), 2))
     return out
+
+
+def _overall(games):
+    """整體等級分推估與 80% 區間，只看著法品質。
+
+    和各維的分數不同，不往自己的等級分靠攏，才能拿來和實際等級分對照。"""
+    games = [g for g in games if g["full"]]
+    m = _measure(games, "overall", OVERALL_MOVES)
+    out = {"games": m["games"], "elo": None, "low": None, "high": None, "rating": None, "verdict": None,
+           "mixed": len({g["timeClass"] for g in games}) > 1}
+    if "level" not in m:
+        return out
+    noise = Z80 * math.sqrt(m["var"])
+    elo = _elo_at(m["level"], m["curve"])
+    low = elo - math.hypot(elo - _elo_at(m["level"] + noise, m["curve"]), Z80 * STYLE_SD)
+    high = elo + math.hypot(_elo_at(m["level"] - noise, m["curve"]) - elo, Z80 * STYLE_SD)
+    if high - low > OVERALL_WIDTH:
+        return out
+    ratings = [g["myElo"] for g in games if g["myElo"]]
+    rating = round(sum(ratings) / len(ratings))
+    elo, low, high = (max(100, int(round(v, -1))) for v in (elo, low, high))
+    return out | {"elo": elo, "low": low, "high": high, "rating": rating,
+                  "verdict": "above" if low > rating else "below" if high < rating else "match"}
 
 
 def _rate_axes(games):
@@ -268,6 +310,7 @@ def build_radar(games):
 
     return {
         "axes": axes,
+        "overall": _overall(games),
         "games": len(games),
         "fullGames": len(full),
         "missingGaps": sum(not g["hasGaps"] for g in full),
@@ -304,7 +347,18 @@ def build_compare(games_a, games_b):
         values = [v for v in values if v is not None]
         return round(sum(values) / len(values)) if values else None
 
-    return {"axes": axes, **{s: {
+    overall = {s: _overall(games) for s, games in sides.items()}
+    a, b = overall["a"], overall["b"]
+    better = None
+    if a["elo"] and b["elo"]:
+        gap = a["elo"] - b["elo"]
+        error = math.hypot(a["elo"] - a["low"], b["high"] - b["elo"]) if gap > 0 else \
+            math.hypot(a["high"] - a["elo"], b["elo"] - b["low"])
+        if abs(gap) > 1.53 * error:  # 80% 區間換成 95% 的標準
+            better = "a" if gap > 0 else "b"
+
+    return {"axes": axes, "overallBetter": better, **{s: {
+        "overall": overall[s],
         "games": len(games),
         "fullGames": sum(g["full"] for g in games),
         "missingGaps": sum(g["full"] and not g["hasGaps"] for g in games),

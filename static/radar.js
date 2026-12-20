@@ -114,6 +114,39 @@ function radarSvg(axes, base) {
   return `<svg viewBox="0 32 ${RADAR.size} 378" role="group" aria-label="十維能力雷達圖">${g}</svg>`;
 }
 
+/** 整體水準：只看著法品質推估的等級分區間，和實際等級分對照 */
+function overallHtml(o) {
+  if (!o) return '';
+  if (o.elo === null) {
+    return `<div class="ov"><div class="ov-main"><div class="tile-k">整體水準推估</div><div class="ov-none muted">資料不足</div></div>
+      <div class="ov-side muted">需要更多整盤分析的對局（目前 ${o.games} 盤），建議 50 盤以上。</div></div>`;
+  }
+  const verdict = {
+    match: '你的平均等級分落在這個區間內，兩者相符。',
+    above: '著法品質高於你目前的等級分，等級分可能還有上升空間。',
+    below: '著法品質低於你目前的等級分；你可能更擅長時間運用，或在關鍵時刻把握得比較好。',
+  }[o.verdict];
+  const from = Math.min(o.low, o.rating) - 60;
+  const to = Math.max(o.high, o.rating) + 60;
+  const at = (v) => `${((100 * (v - from)) / (to - from)).toFixed(1)}%`;
+  return `<div class="ov">
+    <div class="ov-main"><div class="tile-k">整體水準推估</div><div class="tile-v">${o.low}～${o.high}</div>
+      <div class="tile-sub muted">最可能約 ${o.elo} 分</div></div>
+    <div class="ov-side">
+      <div class="ov-bar" role="img" aria-label="推估 ${o.low} 到 ${o.high} 分，最可能 ${o.elo} 分；平均等級分 ${o.rating} 分">
+        <span class="ov-up" style="left:${at(o.elo)}">推估 ${o.elo}</span>
+        <span class="ov-track"></span>
+        <span class="ov-range" style="left:${at(o.low)};right:calc(100% - ${at(o.high)})"></span>
+        <span class="ov-dot" style="left:${at(o.elo)}"></span>
+        <span class="ov-tick" style="left:${at(o.rating)}"></span>
+        <span class="ov-down muted" style="left:${at(o.rating)}">等級分 ${o.rating}</span>
+      </div>
+      <div>${verdict}</div>
+      <div class="muted rep-foot">拿你和對手的失誤量比較，再用對手的等級分換算；不看輸贏，也沒有參考你自己的等級分。實際水準約有八成機率在這個區間內${o.mixed ? '；目前混了不同時間制，選單一時間制會比較準' : ''}。</div>
+    </div>
+  </div>`;
+}
+
 function radarHtml(rd) {
   if (!rd || !rd.games) return '';
   const known = rd.axes.filter((a) => a.score !== null);
@@ -160,6 +193,7 @@ function radarHtml(rd) {
   const elo = rd.myElo && rd.oppElo ? ` · 平均等級分 ${rd.myElo}，對手 ${rd.oppElo}` : '';
   return `<div class="card">
     <div class="rep-head"><h2>能力雷達圖</h2><span class="muted">${rd.games} 盤，其中 ${rd.fullGames} 盤整盤分析${elo}</span></div>
+    ${overallHtml(rd.overall)}
     <div class="rd-wrap">
       <div class="rd-chart">${radarSvg(rd.axes, rd.myScore)}<div class="rd-tip" hidden></div>
         <div class="muted rep-foot">${RADAR_SCALE}。粗虛線是你的平均等級分${rd.myScore === null ? '' : `（${Math.round(rd.myScore)} 分）`}：在外側表示這項比你的等級分強，在內側表示較弱。細線是誤差範圍。</div></div>
